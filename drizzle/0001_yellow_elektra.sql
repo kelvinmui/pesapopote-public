@@ -1,0 +1,1 @@
+ALTER TABLE "blockchain_transactions" ADD COLUMN "request_json" jsonb DEFAULT '{}'::jsonb NOT NULL;
