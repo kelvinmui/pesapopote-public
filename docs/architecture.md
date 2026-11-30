@@ -1,14 +1,79 @@
-# Pesapopote MVP — Proposed Architecture
+# Pesapopote MVP — Architecture
 
-**Status:** Proposed  
-**Date:** 10 August 2026  
+**Status:** Implemented and deployed to Stellar Testnet  
 **Scope:** Instawards 30-day MVP  
 **Environment:** Stellar Testnet only
-**Amendment 2026-09-12:** Platform changed from responsive web to bare React Native (iOS + Android). The Next.js application is retained as the API monolith and custodial Stellar signer; no Stellar secret lives on device.
 
-This document translates the requirements in `docs/product-spec.md` into a deliberately small implementation architecture. It is a proposal, not a record of an existing implementation.
+Section 0 describes the system as built (updated 22 November 2026). Sections 1–17 are the original proposal of 10 August 2026, kept for its reasoning; where they disagree with section 0, section 0 is correct.
 
-`docs/instaward-sow.md`, referenced by the repository instructions, was unavailable when this proposal was written. Any additional constraints in that document must be reconciled with this architecture before implementation begins.
+## 0. As built
+
+### 0.1 Components
+
+```mermaid
+flowchart LR
+    M["React Native app (mobile/)"] -->|JSON + session token| A["Fastify API (server/src, port 3001)"]
+    A --> DB["PostgreSQL (Drizzle)"]
+    A -->|build, simulate, sign, submit| RPC["Stellar Testnet RPC"]
+    RC["pnpm reconcile"] --> RPC
+    RC --> DB
+    RPC --> PE["Pot Engine contract"]
+    PE --> SAC["KESD Stellar Asset Contract"]
+```
+
+| Component | Where | Role |
+|---|---|---|
+| Mobile app | `mobile/` | Bare React Native, TypeScript. Sign in, dashboard, Pots, Add Money, Withdraw, Savings Rules, Activity, Transaction Details. Holds no Stellar keys and talks only to the API. Verified on the iOS Simulator; the Android project is scaffolded but not yet run. |
+| API | `server/src` | Fastify. Sessions, validation, ownership checks, custodial signing, the transaction state machine, activity. Started with `pnpm api:start`. |
+| Next.js app | `app/` | Serves only `GET /api/status` (Testnet health). It is not the API. |
+| Database | `src/server/db/schema.ts`, `drizzle/` | PostgreSQL. Users, wallets, pots, rules, `blockchain_transactions`, activities. Money is `BIGINT` minor units. |
+| Custodial wallets | `src/server/stellar/wallets.ts` | One Testnet account per user, secret encrypted with AES-256-GCM under `WALLET_ENCRYPTION_KEY`. Testnet demonstration only. |
+| Pot Engine | `contracts/pot-engine` | One Soroban contract for every Pot: `create_pot`, `deposit` (with the rule split), `withdraw`, `set_percentage_rule`, `get_pot`, `get_rule`, `balance`. Holds all KESD in custody. |
+| KESD | Testnet asset | Non-redeemable demo asset, moved through its Stellar Asset Contract. |
+| Reconciler | `scripts/reconcile.ts` | Finishes `SUBMITTED`/`UNKNOWN` operations. Run by hand with `pnpm reconcile`; not scheduled. |
+
+Deployed contract IDs and accounts: `docs/testnet-operations.md`. Reviewer evidence: the README's Evidence section.
+
+### 0.2 How money moves
+
+1. The app calls the API with a session token. Deposits also carry an idempotency key.
+2. The API checks the session, that the user owns the Pot, the amount, and, for a Locked Pot, the unlock date.
+3. It records the operation in `blockchain_transactions` (`CREATED`), then builds, simulates, signs with the user's custodial key, and submits the contract call with a random 32-byte operation ID.
+4. Balances and activity change only after Stellar confirms the transaction. A slow confirmation returns HTTP 202 ("still processing"); `pnpm reconcile` finishes it later.
+
+### 0.3 Where each rule is enforced
+
+| Rule | API (`server/src/app.ts`) | Contract (`contracts/pot-engine/src/lib.rs`) | Proven by |
+|---|---|---|---|
+| Locked Pot: no withdrawal before the unlock date | HTTP 423, recorded as `WITHDRAWAL_BLOCKED` | `PotLocked` (#13) while ledger time is before `unlock_at` | Contract test `locked_pot_rejects_withdrawal_before_unlock`; live test for spec §55; `pnpm prove:lock` against the deployed contract |
+| Only the owner moves a Pot's money | Session user must own the Pot | `owner.require_auth()` and an owner check on every Pot touched | Contract tests `mutations_record_owner_authorization`, `rejects_wrong_owner_and_insufficient_balance`; live `authorization` test |
+| Percentage rule | Rule saved on-chain with `set_percentage_rule` | `deposit` reads the rule and splits in the same transaction: 20,000 at 10% credits 18,000 and 2,000; leftover cents stay in the source Pot | Contract test `direct_deposit_applies_active_rule_atomically`; live test for spec §56 |
+| No double processing | Idempotency key on deposits | Processed operation IDs rejected (`DuplicateOperation`, #14) | Contract test `duplicate_operation_is_rejected_without_double_deposit`; duplicate check in the live §53 test |
+| No overdraft | Balance checked before submitting | `InsufficientBalance` (#12) | Contract test `rejects_wrong_owner_and_insufficient_balance` |
+
+Because the contract enforces each rule itself, calling it directly (without the app or API) cannot unlock a Pot early, skip the rule, or move another owner's money.
+
+### 0.4 Differences from the proposal
+
+| Proposal (sections 1–17) | As built |
+|---|---|
+| API inside a Next.js monolith (§2, §3) | Separate Fastify server in `server/src`; Next.js serves only `/api/status` |
+| Auth.js credentials flow (§3) | Own development-only OTP (default code `123456`, disabled with `ALLOW_DEV_OTP=false`) and in-memory sessions that end when the API restarts |
+| Tailwind, Radix, Lucide UI (§3) | React Native `StyleSheet` with the theme in `mobile/src/theme.ts` |
+| Playwright end-to-end tests (§3, §12.3) | Not built. The acceptance scenarios run as live API tests against Testnet (`server/src/app.test.ts`); the mobile app has one render test |
+| Typed contract events ingested into PostgreSQL (§7.7) | Not built. The Pot Engine emits no custom events; the database is updated from the API's own confirmed operations |
+| Storage TTL extended during mutations (§7.8) | Not built. Extend contract storage with the Stellar CLI when needed |
+| Scheduled and page-load reconciliation (§8) | Manual `pnpm reconcile` only |
+| Repository layout (§10) | `app/` (status only), `server/src` (API), `mobile/` (app), `src/domain` and `src/server` (shared modules), `scripts/`, `contracts/` |
+| Open decision: rule semantics (§15) | Split: the allocation is deducted from the deposit |
+| Open decision: hosting (§15) | Not chosen. The API and database run locally against Testnet |
+
+### 0.5 Payday rules and insights
+
+- **Payday rule** (`server/src/payday.ts`): a fixed amount moved from the wallet into a Pot once a month, on or after a chosen day (1–28, Africa/Nairobi). Stored in `savings_rules` as `type = 'FIXED'` with `fixed_amount_minor`, `day_of_month` and `last_run_month`; the API calls it `kind: "PAYDAY"`. It is an off-chain schedule: creating or toggling one submits nothing to Stellar. A user may have one active percentage rule plus any number of payday rules.
+- **API:** `POST /v1/rules` accepts `{kind: "PAYDAY", amount, dayOfMonth, destinationPotId}` as well as the percentage body. Every rule in `GET /v1/rules` carries `kind`, `amountMinor` and `dayOfMonth`.
+- **Scheduler:** the API process runs a pass at start-up and then hourly. Each due rule is claimed by writing the month into `last_run_month` before the deposit, so a rule never deposits twice in a month, including across restarts and slow confirmations. An underfunded wallet is skipped and retried on later passes. The deposit uses the same code path as Add Money, so the contract applies the percentage split to it. The Pot's share is recorded as `PAYDAY_DEPOSIT`.
+- **Insights:** `GET /v1/insights` also returns `streakWeeks` (consecutive Monday-to-Sunday weeks in Nairobi time with a completed `DEPOSIT`, `PAYDAY_DEPOSIT` or `AUTO_ALLOCATION`, counted from this week, or from last week if this week has none yet) and `autoSavedThisMonthMinor` (completed `PAYDAY_DEPOSIT` plus `AUTO_ALLOCATION` this Nairobi month). `monthToDateMinor` includes payday deposits.
 
 ## 1. Architecture goals
 
@@ -27,11 +92,11 @@ The architecture prioritizes:
 
 ## 2. System shape
 
-Build a modular monolith with one React Native mobile application, one Next.js API application, one PostgreSQL database, one reconciliation process, and one Soroban Pot Engine contract.
+Build a modular monolith with one React Native mobile application, one API application (built as Fastify; see §0), one PostgreSQL database, one reconciliation process, and one Soroban Pot Engine contract.
 
 ```mermaid
 flowchart LR
-    U["React Native mobile app"] --> W["Next.js API monolith"]
+    U["React Native mobile app"] --> W["API (Fastify, see §0)"]
     W --> DB["PostgreSQL"]
     W --> RPC["Stellar Testnet RPC"]
     W --> R["Small reconciliation job"]
@@ -468,7 +533,7 @@ pesapopote/
 
 Keep domain, database, and Stellar integration code as modules within the application. Do not create separate packages until a real second consumer exists, except for generated contract bindings if the Stellar tooling requires a package boundary.
 
-## 11. Implementation order
+## 11. Implementation order (original plan)
 
 ### Days 1–3: foundation and risk spikes
 

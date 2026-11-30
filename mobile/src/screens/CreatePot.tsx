@@ -1,335 +1,426 @@
 import React, {useState} from 'react';
-import {
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useColorScheme,
-  View,
-} from 'react-native';
-import {useNavigation} from '@react-navigation/native';
+import {Pressable, ScrollView, StyleSheet, TextInput, View} from 'react-native';
+import {type RouteProp, useNavigation, useRoute} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
-import {Lock, Target, Wallet} from 'lucide-react-native';
 
-import {api, ApiError, type PotType} from '../api/client';
+import {api, ApiError, type Pot, type PotType} from '../api/client';
 import {useAuth} from '../auth/AuthContext';
-import {Field, Heading, Notice, PrimaryButton, Screen, Subtext} from '../components/ui';
+import {CircleButton, Cta, Eyebrow, Processing, T, useBottomPad, useToast, useTopPad} from '../components/kit';
+import {CATEGORIES, groupDigits, potIcon, shortDate} from '../data/visual';
+import {Icon} from '../Icon';
+import type {IconName} from '../icons';
 import type {RootStackParamList} from '../navigation/types';
-import {darkPalette, lightPalette} from '../theme';
-import type {Palette} from '../theme';
+import {arch, color, font, potColors} from '../theme';
 
-const PURPOSES = [
-  'Emergency',
-  'Rent',
-  'School Fees',
-  'Travel',
-  'Gadget',
-  'Car',
-  'Home',
-  'Business',
-  'Just Save',
-  'Custom',
+const TYPES: readonly (readonly [PotType, string, string])[] = [
+  ['FLEXIBLE', 'Flexible', 'Add or take out any time'],
+  ['TARGET', 'Target', 'Work toward an amount'],
+  ['LOCKED', 'Locked', 'Untouchable until a date'],
 ];
+const TYPE_LABEL: Record<PotType, string> = {FLEXIBLE: 'Flexible', TARGET: 'Target', LOCKED: 'Locked'};
+const JAR: Record<PotType, {bg: string; fg: string}> = {FLEXIBLE: potColors.g, TARGET: potColors.s, LOCKED: potColors.t};
+const TARGET_WEEKS = [13, 16, 26, 52];
+const UNLOCK_DAYS = [42, 128, 281, 365];
 
-const TYPES: {value: PotType; title: string; blurb: string}[] = [
-  {value: 'FLEXIBLE', title: 'Flexible', blurb: 'Save and withdraw whenever you want.'},
-  {value: 'TARGET', title: 'Target', blurb: "Set an amount you're working toward."},
-  {value: 'LOCKED', title: 'Locked', blurb: 'Keep your savings untouched until a date.'},
-];
+/** YYYY-MM-DD in Nairobi (fixed UTC+3), `days` from today — the format POST /v1/pots validates. */
+const dateIn = (days: number): string => new Date(Date.now() + (days * 24 + 3) * 3_600_000).toISOString().slice(0, 10);
 
-function TypeOptionIcon({palette, value}: {palette: Palette; value: PotType}) {
-  if (value === 'TARGET') {
-    return <Target color={palette.textSecondary} size={20} />;
-  }
-  if (value === 'LOCKED') {
-    return <Lock color={palette.textSecondary} size={20} />;
-  }
-  return <Wallet color={palette.textSecondary} size={20} />;
+const typeFor = (cat: string, current: PotType): PotType =>
+  cat === 'school' ? 'LOCKED' : cat === 'emergency' ? 'FLEXIBLE' : current;
+
+function Pill({
+  label,
+  on,
+  onPress,
+  height,
+  icon,
+}: {
+  label: string;
+  on: boolean;
+  onPress: () => void;
+  height: number;
+  icon?: IconName;
+}) {
+  const fg = on ? color.cream : color.ink;
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={3}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{selected: on}}
+      style={[
+        styles.pill,
+        {height, borderRadius: height / 2, backgroundColor: on ? color.ink : color.paper},
+        icon ? styles.pillWithIcon : null,
+      ]}>
+      {icon ? <Icon name={icon} size={16} color={fg} /> : null}
+      <T style={[styles.pillText, {color: fg}]}>{label}</T>
+    </Pressable>
+  );
 }
 
 export function CreatePotScreen() {
-  const palette = useColorScheme() === 'dark' ? darkPalette : lightPalette;
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const {params} = useRoute<RouteProp<RootStackParamList, 'CreatePot'>>();
   const {state} = useAuth();
-  const [step, setStep] = useState(0);
-  const [purpose, setPurpose] = useState('Emergency');
-  const [name, setName] = useState('Emergency Fund');
-  const [type, setType] = useState<PotType>('FLEXIBLE');
-  const [targetAmount, setTargetAmount] = useState('');
-  const [targetDate, setTargetDate] = useState('');
-  const [unlockDate, setUnlockDate] = useState('');
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [processing, setProcessing] = useState(false);
-  const [createdId, setCreatedId] = useState<string | null>(null);
-  const [createdName, setCreatedName] = useState('');
+  const toast = useToast();
+  const top = useTopPad();
+  const bottom = useBottomPad();
 
-  function pickPurpose(item: string) {
-    setPurpose(item);
-    if (item !== 'Custom') {
-      setName(item === 'Just Save' ? 'Savings' : item === 'Gadget' ? 'Laptop' : item);
-    }
-  }
+  const initial = CATEGORIES.find(c => c[0] === params?.category) ?? CATEGORIES[4]!;
+  const [cat, setCat] = useState<string>(initial[0]);
+  const [name, setName] = useState(initial[2]);
+  const [type, setType] = useState<PotType>(typeFor(initial[0], 'TARGET'));
+  const [amount, setAmount] = useState('');
+  const [dates] = useState(() => ({target: TARGET_WEEKS.map(w => dateIn(w * 7)), unlock: UNLOCK_DAYS.map(dateIn)}));
+  const [targetDate, setTargetDate] = useState(dates.target[1]!);
+  const [unlockDate, setUnlockDate] = useState(dates.unlock[0]!);
+  const [step, setStep] = useState<'build' | 'review' | 'processing' | 'done'>('build');
+  const [created, setCreated] = useState<Pot | null>(null);
+
+  const isTarget = type === 'TARGET';
+  const isLocked = type === 'LOCKED';
+  const amt = BigInt(amount || '0');
+  const amtF = amt > 0n ? groupDigits(amt) : null;
+  const ok = name.trim().length > 0 && (!isTarget || amt > 0n);
+  const jar = JAR[type];
+  const icon = potIcon(name);
+  const onAmount = (text: string) => setAmount(text.replace(/\D/g, '').slice(0, 8));
 
   async function onCreate() {
     if (state.status !== 'signed-in') {
       return;
     }
-    setPending(true);
-    setError(null);
+    setStep('processing');
     try {
       const result = await api.createPot(state.token, {
         name: name.trim(),
         type,
-        targetAmount: targetAmount.trim() ? targetAmount.trim() : undefined,
-        targetDate: targetDate.trim() ? targetDate.trim() : undefined,
-        unlockDate: unlockDate.trim() ? unlockDate.trim() : undefined,
+        targetAmount: type !== 'FLEXIBLE' && amt > 0n ? amt.toString() : undefined,
+        targetDate: isTarget ? targetDate : undefined,
+        unlockDate: isLocked ? unlockDate : undefined,
       });
       if ((result as unknown as {processing?: boolean}).processing === true) {
-        setProcessing(true);
+        toast('Still processing — your pot will appear with its activity shortly.');
+        navigation.goBack();
       } else {
-        setCreatedId(result.pot.id);
-        setCreatedName(result.pot.name);
-        setStep(4);
+        setCreated(result.pot);
+        setStep('done');
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not create the pot.');
-    } finally {
-      setPending(false);
+      toast(err instanceof ApiError ? err.message : 'Could not create the pot.');
+      setStep('review');
     }
   }
 
-  if (step === 4 && createdId) {
+  if (step === 'processing') {
+    return <Processing title="Making your pot…" subtitle="Setting it up on the Pot Engine." />;
+  }
+
+  if (step === 'done' && created) {
     return (
-      <Screen palette={palette}>
-        <ScrollView contentContainerStyle={styles.content}>
-          <Heading palette={palette} text={`Your ${createdName} Pot is ready. 🎯`} />
-          <PrimaryButton
-            palette={palette}
-            title="Add Money"
-            onPress={() => navigation.replace('AddMoney', {potId: createdId, potName: createdName})}
-          />
-          <TouchableOpacity
-            style={[styles.secondary, {borderColor: palette.borderDefault}]}
-            onPress={() => navigation.replace('PotDetail', {potId: createdId})}>
-            <Text style={[styles.secondaryText, {color: palette.textPrimary}]}>View Pot</Text>
-          </TouchableOpacity>
-        </ScrollView>
-      </Screen>
+      <View style={[styles.done, {paddingTop: top, paddingBottom: bottom}]}>
+        <View style={styles.doneBody}>
+          <View style={[styles.doneJar, arch(128), {backgroundColor: jar.bg}]}>
+            <Icon name={icon} size={44} color={jar.fg} />
+          </View>
+          <T style={styles.doneEyebrow}>HONGERA!</T>
+          <T style={styles.doneTitle}>Your {created.name} pot is ready.</T>
+          <T style={styles.doneText}>Haba na haba: start with any amount.</T>
+        </View>
+        <View style={styles.doneButtons}>
+          <Pressable
+            onPress={() => navigation.replace('PotDetail', {potId: created.id})}
+            accessibilityRole="button"
+            style={[styles.doneBtn, {backgroundColor: color.paper}]}>
+            <T style={styles.doneBtnText}>View pot</T>
+          </Pressable>
+          <Pressable
+            onPress={() => navigation.replace('Money', {mode: 'add', destId: created.id})}
+            accessibilityRole="button"
+            style={[styles.doneBtn, {backgroundColor: color.ink}]}>
+            <T style={[styles.doneBtnText, {color: color.cream}]}>Add money</T>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
+  if (step === 'review') {
+    const sentenceEnd =
+      type === 'FLEXIBLE'
+        ? 'open any time'
+        : isTarget
+        ? `KES ${amtF ?? '…'} by ${shortDate(targetDate)}`
+        : `locked until ${shortDate(unlockDate)}`;
+    return (
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={[styles.review, {paddingTop: top, paddingBottom: bottom}]}>
+        <CircleButton kind="back" onPress={() => setStep('build')} style={styles.reviewBack} />
+        <T style={styles.reviewTitle}>Review your pot</T>
+        <View style={styles.previewRow}>
+          <View style={[styles.preview, arch(128), {backgroundColor: jar.bg}]}>
+            <Icon name={icon} size={26} color={jar.fg} />
+            <T style={[styles.previewName, {color: jar.fg}]}>{name.trim()}</T>
+            <T style={[styles.previewBal, {color: jar.fg}]}>0</T>
+          </View>
+          <T style={styles.sentence}>
+            "I'm saving for {name.trim()}, {sentenceEnd}."
+          </T>
+        </View>
+        <View style={styles.table}>
+          <View style={styles.tableRow}>
+            <T style={styles.tableLabel}>Type</T>
+            <T style={styles.tableValue}>{TYPE_LABEL[type]} pot</T>
+          </View>
+          {isTarget ? (
+            <View style={[styles.tableRow, styles.tableLine]}>
+              <T style={styles.tableLabel}>Goal</T>
+              <T style={styles.tableValue}>
+                KES {amtF ?? '—'} by {shortDate(targetDate)}
+              </T>
+            </View>
+          ) : null}
+          {isLocked ? (
+            <View style={[styles.tableRow, styles.tableLine]}>
+              <T style={styles.tableLabel}>Opens</T>
+              <T style={styles.tableValue}>{shortDate(unlockDate)}</T>
+            </View>
+          ) : null}
+        </View>
+        {isLocked ? (
+          <View style={styles.lockNote}>
+            <T style={styles.lockNoteText}>
+              You can't withdraw before the unlock date. The contract enforces this, not just the app.
+            </T>
+          </View>
+        ) : null}
+        <Cta label="Create pot" arrow onPress={onCreate} style={styles.reviewCta} />
+      </ScrollView>
     );
   }
 
   return (
-    <Screen palette={palette}>
-      <ScrollView contentContainerStyle={styles.content}>
-        {step === 0 ? (
-          <View>
-            <Heading palette={palette} text="What are you saving for?" />
-            <View style={styles.grid}>
-              {PURPOSES.map(item => (
-                <TouchableOpacity
-                  key={item}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: purpose === item ? palette.accentSoft : palette.surfaceRaised,
-                      borderColor: purpose === item ? palette.accent : palette.borderDefault,
-                    },
-                  ]}
-                  onPress={() => pickPurpose(item)}
-                  accessibilityRole="button"
-                  accessibilityLabel={item}>
-                  <Text style={[styles.chipText, {color: palette.textPrimary}]}>{item}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-            <PrimaryButton palette={palette} title="Continue" onPress={() => setStep(1)} />
-          </View>
-        ) : null}
-
-        {step === 1 ? (
-          <View>
-            <Heading palette={palette} text="How do you want to save?" />
-            {TYPES.map(option => (
-              <TouchableOpacity
-                key={option.value}
-                style={[
-                  styles.option,
-                  {
-                    backgroundColor: palette.surfaceRaised,
-                    borderColor: type === option.value ? palette.accent : palette.borderDefault,
-                  },
-                ]}
-                onPress={() => setType(option.value)}
-                accessibilityRole="button"
-                accessibilityLabel={option.title}>
-                <View style={styles.optionRow}>
-                  <TypeOptionIcon palette={palette} value={option.value} />
-                  <View style={styles.optionText}>
-                    <Text style={[styles.optionTitle, {color: palette.textPrimary}]}>{option.title}</Text>
-                    <Text style={[styles.optionBlurb, {color: palette.textSecondary}]}>{option.blurb}</Text>
-                  </View>
-                </View>
-              </TouchableOpacity>
-            ))}
-            <PrimaryButton palette={palette} title="Continue" onPress={() => setStep(2)} />
-          </View>
-        ) : null}
-
-        {step === 2 ? (
-          <View>
-            <Heading palette={palette} text={type === 'FLEXIBLE' ? 'Name your pot' : `Configure your ${type.toLowerCase()} pot`} />
-            <Field palette={palette} label="Pot name" value={name} onChangeText={setName} placeholder="Emergency Fund" />
-            {type === 'TARGET' || type === 'LOCKED' ? (
-              <Field
-                palette={palette}
-                label={type === 'TARGET' ? 'Target amount (KES)' : 'Target amount, optional (KES)'}
-                value={targetAmount}
-                onChangeText={setTargetAmount}
-                placeholder="150000"
-                keyboardType="numeric"
-              />
-            ) : null}
-            {type === 'TARGET' ? (
-              <Field
-                palette={palette}
-                label="Target date, optional (YYYY-MM-DD)"
-                value={targetDate}
-                onChangeText={setTargetDate}
-                placeholder="2027-03-15"
-              />
-            ) : null}
-            {type === 'LOCKED' ? (
-              <Field
-                palette={palette}
-                label="Unlock date (YYYY-MM-DD)"
-                value={unlockDate}
-                onChangeText={setUnlockDate}
-                placeholder="2027-01-05"
-              />
-            ) : null}
-            <PrimaryButton
-              palette={palette}
-              title="Continue"
-              onPress={() => {
-                setError(null);
-                setStep(3);
-              }}
-              disabled={name.trim().length === 0}
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={{paddingTop: top, paddingBottom: bottom}}
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets>
+      <View style={styles.header}>
+        <CircleButton kind="close" onPress={() => navigation.goBack()} />
+        <T style={styles.headerTitle}>New pot</T>
+        <View style={styles.headerSpacer} />
+      </View>
+      <T style={styles.lead}>I'm saving for</T>
+      <View style={[styles.wrap, styles.cats]}>
+        {CATEGORIES.map(([key, label, autoName]) => (
+          <Pill
+            key={key}
+            label={label}
+            icon={key}
+            height={40}
+            on={cat === key}
+            onPress={() => {
+              setCat(key);
+              setName(autoName);
+              setType(typeFor(key, type));
+            }}
+          />
+        ))}
+      </View>
+      <View style={styles.field}>
+        <Eyebrow size={10.5}>CALL IT</Eyebrow>
+        <TextInput
+          value={name}
+          onChangeText={setName}
+          maxLength={24}
+          allowFontScaling={false}
+          accessibilityLabel="Pot name"
+          style={styles.input}
+        />
+      </View>
+      <T style={styles.lead2}>and I want it to be</T>
+      <View style={styles.types}>
+        {TYPES.map(([key, title, blurb]) => {
+          const on = type === key;
+          return (
+            <Pressable
+              key={key}
+              onPress={() => setType(key)}
+              accessibilityRole="button"
+              accessibilityLabel={`${title}. ${blurb}`}
+              accessibilityState={{selected: on}}
+              style={[styles.type, {backgroundColor: on ? color.ink : color.paper}]}>
+              <T style={[styles.typeTitle, {color: on ? color.cream : color.ink}]}>{title}</T>
+              <T style={[styles.typeBlurb, {color: on ? 'rgba(247,241,230,0.7)' : color.muted}]}>{blurb}</T>
+            </Pressable>
+          );
+        })}
+      </View>
+      {isTarget ? (
+        <>
+          <View style={[styles.field, styles.fieldTarget]}>
+            <Eyebrow size={10.5}>AIMING FOR (KES)</Eyebrow>
+            <TextInput
+              value={amount}
+              onChangeText={onAmount}
+              placeholder="150000"
+              placeholderTextColor={color.track}
+              keyboardType="number-pad"
+              allowFontScaling={false}
+              accessibilityLabel="Target amount in KES"
+              style={styles.input}
             />
           </View>
-        ) : null}
-
-        {step === 3 ? (
-          <View>
-            <Heading palette={palette} text="Review your pot" />
-            <View style={[styles.review, {backgroundColor: palette.surfaceRaised, borderColor: palette.borderDefault}]}>
-              <ReviewRow palette={palette} label="Name" value={name.trim()} />
-              <ReviewRow palette={palette} label="Type" value={type} />
-              {targetAmount.trim() ? <ReviewRow palette={palette} label="Goal" value={`KES ${targetAmount.trim()}`} /> : null}
-              {targetDate.trim() ? <ReviewRow palette={palette} label="Target date" value={targetDate} /> : null}
-              {unlockDate.trim() ? <ReviewRow palette={palette} label="Unlock date" value={unlockDate} /> : null}
-            </View>
-            {type === 'LOCKED' ? (
-              <Subtext palette={palette} text="Locked pots cannot be withdrawn before the unlock date. This is enforced below the app, not just on this screen." />
-            ) : null}
-            {type === 'TARGET' ? (
-              <Subtext palette={palette} text="Withdrawing will move you further away from your goal." />
-            ) : null}
-            {error ? <Notice palette={palette} tone="error" text={error} /> : null}
-            {processing ? (
-              <Notice
-                palette={palette}
-                tone="info"
-                text="Still processing — your pot will appear with its activity shortly."
-              />
-            ) : null}
-            <PrimaryButton palette={palette} title="Create Pot" onPress={onCreate} loading={pending} />
+          <Eyebrow size={10.5} style={styles.byLabel}>
+            BY
+          </Eyebrow>
+          <View style={[styles.wrap, styles.dates]}>
+            {dates.target.map(d => (
+              <Pill key={d} label={shortDate(d)} height={38} on={targetDate === d} onPress={() => setTargetDate(d)} />
+            ))}
           </View>
-        ) : null}
-      </ScrollView>
-    </Screen>
-  );
-}
-
-function ReviewRow({palette, label, value}: {palette: Palette; label: string; value: string}) {
-  return (
-    <View style={styles.reviewRow}>
-      <Text style={[styles.reviewLabel, {color: palette.textSecondary}]}>{label}</Text>
-      <Text style={[styles.reviewValue, {color: palette.textPrimary}]}>{value}</Text>
-    </View>
+        </>
+      ) : null}
+      {isLocked ? (
+        <>
+          <Eyebrow size={10.5} style={styles.untilLabel}>
+            LOCKED UNTIL
+          </Eyebrow>
+          <View style={[styles.wrap, styles.dates]}>
+            {dates.unlock.map(d => (
+              <Pill key={d} label={shortDate(d)} height={38} on={unlockDate === d} onPress={() => setUnlockDate(d)} />
+            ))}
+          </View>
+          <View style={styles.field}>
+            <Eyebrow size={10.5}>GOAL · OPTIONAL (KES)</Eyebrow>
+            <TextInput
+              value={amount}
+              onChangeText={onAmount}
+              placeholder="120000"
+              placeholderTextColor={color.track}
+              keyboardType="number-pad"
+              allowFontScaling={false}
+              accessibilityLabel="Optional goal amount in KES"
+              style={[styles.input, styles.inputOptional]}
+            />
+          </View>
+        </>
+      ) : null}
+      <Cta label="Review pot" disabled={!ok} dim={0.35} onPress={() => setStep('review')} style={styles.buildCta} />
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {
-    paddingBottom: 32,
-  },
-  grid: {
+  screen: {flex: 1, backgroundColor: color.cream},
+  header: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    marginTop: 16,
-  },
-  chip: {
-    borderRadius: 20,
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  chipText: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  option: {
-    borderRadius: 14,
-    borderWidth: 1,
-    marginTop: 12,
-    padding: 16,
-  },
-  optionRow: {
     alignItems: 'center',
-    flexDirection: 'row',
-    gap: 12,
-  },
-  optionText: {
-    flex: 1,
-  },
-  optionTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  optionBlurb: {
-    fontSize: 14,
-    marginTop: 4,
-  },
-  review: {
-    borderRadius: 14,
-    borderWidth: 1,
-    marginTop: 16,
-    padding: 16,
-  },
-  reviewRow: {
-    flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: 6,
+    paddingTop: 4,
+    paddingHorizontal: 16,
   },
-  reviewLabel: {
-    fontSize: 14,
+  headerTitle: {fontFamily: font.bodyBold, fontSize: 16, lineHeight: 20},
+  headerSpacer: {width: 44},
+  lead: {
+    fontFamily: font.display,
+    fontSize: 28,
+    lineHeight: 33.6,
+    letterSpacing: -0.56,
+    paddingTop: 20,
+    paddingHorizontal: 20,
   },
-  reviewValue: {
-    fontSize: 14,
-    fontWeight: '800',
+  lead2: {fontFamily: font.display, fontSize: 22, lineHeight: 26.4, paddingTop: 22, paddingHorizontal: 20},
+  wrap: {flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 20},
+  cats: {paddingTop: 14},
+  dates: {paddingTop: 10},
+  pill: {flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 14},
+  pillWithIcon: {paddingLeft: 10, paddingRight: 13},
+  pillText: {fontFamily: font.bodyBold, fontSize: 13, lineHeight: 17},
+  field: {paddingTop: 18, paddingHorizontal: 20},
+  fieldTarget: {paddingTop: 20},
+  input: {
+    height: 48,
+    marginTop: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 0,
+    borderBottomWidth: 2,
+    borderBottomColor: color.ink,
+    fontFamily: font.display,
+    fontSize: 26,
+    color: color.ink,
   },
-  secondary: {
+  inputOptional: {height: 44, fontSize: 22, borderBottomColor: color.lineStrong},
+  types: {gap: 8, paddingTop: 12, paddingHorizontal: 20},
+  type: {
+    flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 14,
-    borderWidth: 1,
+    justifyContent: 'space-between',
+    borderRadius: 18,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+    minHeight: 44,
+  },
+  typeTitle: {fontFamily: font.bodyBold, fontSize: 15, lineHeight: 18},
+  typeBlurb: {fontFamily: font.bodyMedium, fontSize: 12.5, lineHeight: 18},
+  byLabel: {paddingTop: 16, paddingHorizontal: 20},
+  untilLabel: {paddingTop: 20, paddingHorizontal: 20},
+  buildCta: {marginTop: 24, marginHorizontal: 20},
+
+  review: {flexGrow: 1, paddingHorizontal: 20},
+  reviewBack: {marginTop: 4},
+  reviewTitle: {fontFamily: font.display, fontSize: 32, lineHeight: 33.6, letterSpacing: -0.64, marginTop: 24},
+  previewRow: {flexDirection: 'row', alignItems: 'flex-end', gap: 16, marginTop: 22},
+  preview: {width: 128, height: 178, alignItems: 'center', paddingTop: 24, paddingHorizontal: 12, paddingBottom: 14},
+  previewName: {fontFamily: font.bodyBold, fontSize: 13, lineHeight: 15.6, textAlign: 'center', marginTop: 'auto'},
+  previewBal: {fontFamily: font.display, fontSize: 22, lineHeight: 22, marginTop: 6},
+  sentence: {flex: 1, fontFamily: font.display, fontSize: 20, lineHeight: 26, paddingBottom: 6},
+  table: {marginTop: 20, borderRadius: 22, backgroundColor: color.paper, paddingVertical: 6, paddingHorizontal: 18},
+  tableRow: {flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 12},
+  tableLine: {borderTopWidth: 1, borderTopColor: color.line},
+  tableLabel: {fontFamily: font.bodySemi, fontSize: 14, lineHeight: 18.2, color: color.muted},
+  tableValue: {fontFamily: font.bodySemi, fontSize: 14, lineHeight: 18.2, flexShrink: 1, textAlign: 'right'},
+  lockNote: {
     marginTop: 12,
-    paddingVertical: 15,
+    borderRadius: 16,
+    backgroundColor: color.udongoSoft,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
   },
-  secondaryText: {
-    fontSize: 16,
-    fontWeight: '800',
+  lockNoteText: {fontFamily: font.bodySemi, fontSize: 13, lineHeight: 18.85},
+  reviewCta: {marginTop: 'auto'},
+
+  done: {flex: 1, paddingHorizontal: 20, backgroundColor: color.cream},
+  doneBody: {flex: 1, alignItems: 'center', justifyContent: 'center'},
+  doneJar: {width: 128, height: 170, alignItems: 'center', justifyContent: 'center'},
+  doneEyebrow: {
+    fontFamily: font.bodyBold,
+    fontSize: 14,
+    lineHeight: 14,
+    letterSpacing: 2.24,
+    color: color.mwitu,
+    marginTop: 28,
   },
+  doneTitle: {
+    fontFamily: font.display,
+    fontSize: 32,
+    lineHeight: 35.2,
+    letterSpacing: -0.64,
+    marginTop: 10,
+    textAlign: 'center',
+  },
+  doneText: {
+    fontFamily: font.bodyMedium,
+    fontSize: 14.5,
+    lineHeight: 21.75,
+    color: color.muted,
+    marginTop: 10,
+    textAlign: 'center',
+  },
+  doneButtons: {flexDirection: 'row', gap: 8},
+  doneBtn: {flex: 1, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center'},
+  doneBtnText: {fontFamily: font.bodyBold, fontSize: 15, lineHeight: 19},
 });

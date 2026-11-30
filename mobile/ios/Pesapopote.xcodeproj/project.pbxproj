@@ -12,25 +12,18 @@
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		F9E7E013478B05DA9AB3F32F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
-		E833632B945149C5C4CEE13A /* GeneralSans-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 134135D903278DAB7C09B996 /* GeneralSans-Bold.ttf */; };
-		2D94F7AA578E32A14567F5C5 /* GeneralSans-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 7ED934F9682DF490C8766FDE /* GeneralSans-Medium.ttf */; };
-		138B96296C37F708C0BA0E89 /* GeneralSans-Semibold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 17D77A3712DD3F13C59DB12F /* GeneralSans-Semibold.ttf */; };
-		B77D1B84E549367EA484B180 /* Satoshi-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3592A3A7088889B7DC8648B9 /* Satoshi-Bold.ttf */; };
-		7BFB479F495C69F3430FCF11 /* Satoshi-Light.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 1742423921A470E0A9F2757A /* Satoshi-Light.ttf */; };
-		2349F207FB84353E294EEB31 /* Satoshi-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = DAB6A6B489551EDB524B8A6F /* Satoshi-Medium.ttf */; };
-		C4D58B03E1EA525640311B9E /* Satoshi-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = FCEE48B6BCD5EBBD0C052120 /* Satoshi-Regular.ttf */; };
+		8D9B297824664D38AEBDD505 /* PilcrowRounded-Semibold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = AF1C77450B3C471796BE9E51 /* PilcrowRounded-Semibold.ttf */; };
+		710BA0A0DC474C13B8598B3E /* Archivo-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 2E762C0CCA674ECAB487B496 /* Archivo-Regular.ttf */; };
+		17EBA56922E1469B8DCC5921 /* Archivo-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = E97F1FF401F34C3F967607C5 /* Archivo-SemiBold.ttf */; };
+		9FC5B4E232C84772A3B19284 /* Archivo-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A839676FA54A407385F53832 /* Archivo-Medium.ttf */; };
+		1F782FB3E47846B5B3DB15CD /* PilcrowRounded-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 1D24473CDB9F4816B304B7A5 /* PilcrowRounded-Bold.ttf */; };
+		BFDBD08708FA4E3A8BF66FE4 /* BespokeStencil-Extrabold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B35DF91DF96944DD854EF63D /* BespokeStencil-Extrabold.ttf */; };
+		1735AA3133164C408F58FC37 /* Archivo-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = BDB0C2D8565B43A4A5C85194 /* Archivo-Bold.ttf */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		13B07F961A680F5B00A75B9A /* Pesapopote.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Pesapopote.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = Pesapopote/Images.xcassets; sourceTree = "<group>"; };
-		134135D903278DAB7C09B996 /* GeneralSans-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = GeneralSans-Bold.ttf; path = Pesapopote/Fonts/GeneralSans-Bold.ttf; sourceTree = "<group>"; };
-		7ED934F9682DF490C8766FDE /* GeneralSans-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = GeneralSans-Medium.ttf; path = Pesapopote/Fonts/GeneralSans-Medium.ttf; sourceTree = "<group>"; };
-		17D77A3712DD3F13C59DB12F /* GeneralSans-Semibold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = GeneralSans-Semibold.ttf; path = Pesapopote/Fonts/GeneralSans-Semibold.ttf; sourceTree = "<group>"; };
-		3592A3A7088889B7DC8648B9 /* Satoshi-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = Satoshi-Bold.ttf; path = Pesapopote/Fonts/Satoshi-Bold.ttf; sourceTree = "<group>"; };
-		1742423921A470E0A9F2757A /* Satoshi-Light.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = Satoshi-Light.ttf; path = Pesapopote/Fonts/Satoshi-Light.ttf; sourceTree = "<group>"; };
-		DAB6A6B489551EDB524B8A6F /* Satoshi-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = Satoshi-Medium.ttf; path = Pesapopote/Fonts/Satoshi-Medium.ttf; sourceTree = "<group>"; };
-		FCEE48B6BCD5EBBD0C052120 /* Satoshi-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = Satoshi-Regular.ttf; path = Pesapopote/Fonts/Satoshi-Regular.ttf; sourceTree = "<group>"; };
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = Pesapopote/Info.plist; sourceTree = "<group>"; };
 		13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = PrivacyInfo.xcprivacy; path = Pesapopote/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		3B4392A12AC88292D35C810B /* Pods-Pesapopote.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Pesapopote.debug.xcconfig"; path = "Target Support Files/Pods-Pesapopote/Pods-Pesapopote.debug.xcconfig"; sourceTree = "<group>"; };
@@ -39,6 +32,13 @@
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = Pesapopote/AppDelegate.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = Pesapopote/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
+		AF1C77450B3C471796BE9E51 /* PilcrowRounded-Semibold.ttf */ = {isa = PBXFileReference; name = "PilcrowRounded-Semibold.ttf"; path = "../assets/fonts/PilcrowRounded-Semibold.ttf"; sourceTree = "<group>"; fileEncoding = undefined; lastKnownFileType = unknown; explicitFileType = undefined; includeInIndex = 0; };
+		2E762C0CCA674ECAB487B496 /* Archivo-Regular.ttf */ = {isa = PBXFileReference; name = "Archivo-Regular.ttf"; path = "../assets/fonts/Archivo-Regular.ttf"; sourceTree = "<group>"; fileEncoding = undefined; lastKnownFileType = unknown; explicitFileType = undefined; includeInIndex = 0; };
+		E97F1FF401F34C3F967607C5 /* Archivo-SemiBold.ttf */ = {isa = PBXFileReference; name = "Archivo-SemiBold.ttf"; path = "../assets/fonts/Archivo-SemiBold.ttf"; sourceTree = "<group>"; fileEncoding = undefined; lastKnownFileType = unknown; explicitFileType = undefined; includeInIndex = 0; };
+		A839676FA54A407385F53832 /* Archivo-Medium.ttf */ = {isa = PBXFileReference; name = "Archivo-Medium.ttf"; path = "../assets/fonts/Archivo-Medium.ttf"; sourceTree = "<group>"; fileEncoding = undefined; lastKnownFileType = unknown; explicitFileType = undefined; includeInIndex = 0; };
+		1D24473CDB9F4816B304B7A5 /* PilcrowRounded-Bold.ttf */ = {isa = PBXFileReference; name = "PilcrowRounded-Bold.ttf"; path = "../assets/fonts/PilcrowRounded-Bold.ttf"; sourceTree = "<group>"; fileEncoding = undefined; lastKnownFileType = unknown; explicitFileType = undefined; includeInIndex = 0; };
+		B35DF91DF96944DD854EF63D /* BespokeStencil-Extrabold.ttf */ = {isa = PBXFileReference; name = "BespokeStencil-Extrabold.ttf"; path = "../assets/fonts/BespokeStencil-Extrabold.ttf"; sourceTree = "<group>"; fileEncoding = undefined; lastKnownFileType = unknown; explicitFileType = undefined; includeInIndex = 0; };
+		BDB0C2D8565B43A4A5C85194 /* Archivo-Bold.ttf */ = {isa = PBXFileReference; name = "Archivo-Bold.ttf"; path = "../assets/fonts/Archivo-Bold.ttf"; sourceTree = "<group>"; fileEncoding = undefined; lastKnownFileType = unknown; explicitFileType = undefined; includeInIndex = 0; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -90,6 +90,7 @@
 				83CBBA001A601CBA00E9B192 /* Products */,
 				2D16E6871FA4F8E400B85C8A /* Frameworks */,
 				BBD78D7AC51CEA395F1C20DB /* Pods */,
+				D3F4444EB17348BDB9B4F72F /* Resources */,
 			);
 			indentWidth = 2;
 			sourceTree = "<group>";
@@ -116,16 +117,24 @@
 		3B9437C8F03F44973BEB139F /* Fonts */ = {
 			isa = PBXGroup;
 			children = (
-				134135D903278DAB7C09B996 /* GeneralSans-Bold.ttf */,
-				7ED934F9682DF490C8766FDE /* GeneralSans-Medium.ttf */,
-				17D77A3712DD3F13C59DB12F /* GeneralSans-Semibold.ttf */,
-				3592A3A7088889B7DC8648B9 /* Satoshi-Bold.ttf */,
-				1742423921A470E0A9F2757A /* Satoshi-Light.ttf */,
-				DAB6A6B489551EDB524B8A6F /* Satoshi-Medium.ttf */,
-				FCEE48B6BCD5EBBD0C052120 /* Satoshi-Regular.ttf */,
 			);
 			name = Fonts;
 			sourceTree = "<group>";
+		};
+		D3F4444EB17348BDB9B4F72F /* Resources */ = {
+			isa = "PBXGroup";
+			children = (
+				AF1C77450B3C471796BE9E51 /* PilcrowRounded-Semibold.ttf */,
+				2E762C0CCA674ECAB487B496 /* Archivo-Regular.ttf */,
+				E97F1FF401F34C3F967607C5 /* Archivo-SemiBold.ttf */,
+				A839676FA54A407385F53832 /* Archivo-Medium.ttf */,
+				1D24473CDB9F4816B304B7A5 /* PilcrowRounded-Bold.ttf */,
+				B35DF91DF96944DD854EF63D /* BespokeStencil-Extrabold.ttf */,
+				BDB0C2D8565B43A4A5C85194 /* Archivo-Bold.ttf */,
+			);
+			name = Resources;
+			sourceTree = "<group>";
+			path = "";
 		};
 /* End PBXGroup section */
 
@@ -190,13 +199,13 @@
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				F9E7E013478B05DA9AB3F32F /* PrivacyInfo.xcprivacy in Resources */,
-				E833632B945149C5C4CEE13A /* GeneralSans-Bold.ttf in Resources */,
-				2D94F7AA578E32A14567F5C5 /* GeneralSans-Medium.ttf in Resources */,
-				138B96296C37F708C0BA0E89 /* GeneralSans-Semibold.ttf in Resources */,
-				B77D1B84E549367EA484B180 /* Satoshi-Bold.ttf in Resources */,
-				7BFB479F495C69F3430FCF11 /* Satoshi-Light.ttf in Resources */,
-				2349F207FB84353E294EEB31 /* Satoshi-Medium.ttf in Resources */,
-				C4D58B03E1EA525640311B9E /* Satoshi-Regular.ttf in Resources */,
+				8D9B297824664D38AEBDD505 /* PilcrowRounded-Semibold.ttf in Resources */,
+				710BA0A0DC474C13B8598B3E /* Archivo-Regular.ttf in Resources */,
+				17EBA56922E1469B8DCC5921 /* Archivo-SemiBold.ttf in Resources */,
+				9FC5B4E232C84772A3B19284 /* Archivo-Medium.ttf in Resources */,
+				1F782FB3E47846B5B3DB15CD /* PilcrowRounded-Bold.ttf in Resources */,
+				BFDBD08708FA4E3A8BF66FE4 /* BespokeStencil-Extrabold.ttf in Resources */,
+				1735AA3133164C408F58FC37 /* Archivo-Bold.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

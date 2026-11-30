@@ -1,7 +1,10 @@
 /**
- * Savings-rule domain helpers (MVP: percentage allocation rule).
+ * Savings-rule domain helpers (percentage allocation rule, payday rule).
  */
 
+import { formatMinorUnitsKES } from "./money";
+
+/** Applies to percentage rules; payday rules are not limited. */
 export const MAX_ACTIVE_RULES_PER_USER = 1;
 
 export function assertValidPercentageBps(percentageBps: unknown): number {
@@ -29,4 +32,13 @@ export function describePercentageRule(
   const percent =
     remainder === 0 ? `${whole}%` : `${whole}.${remainder.toString().padStart(2, "0").replace(/0$/, "")}%`;
   return `Save ${percent} of deposits → ${destinationName}`;
+}
+
+/** e.g. "Save KES 5,000 on day 25 of every month → Emergency Fund". */
+export function describePaydayRule(
+  amountMinor: bigint,
+  dayOfMonth: number,
+  destinationName: string,
+): string {
+  return `Save ${formatMinorUnitsKES(amountMinor)} on day ${dayOfMonth} of every month → ${destinationName}`;
 }

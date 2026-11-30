@@ -1,0 +1,7 @@
+$ tsx scripts/prove-lock.ts +254700000123
+Pot:       School Fees (owner GANIBIQZT2PB7X5LDM33EIHRBR5I4R6OM3BNCAI2EHDW7AE54WM2UUL5)
+Contract:  CBVUQ7CDI32FRXUN3A54LN4SPZG7WPC5GGXCFS26T4J3SHU33JHDE4HU (Stellar Testnet)
+On-chain:  balance KES 20,000, unlocks 2027-01-10T21:00:00.000Z
+Attempt:   withdraw KES 20,000 by calling the contract directly (no app, no API)
+Result:    REJECTED by the contract with Error(Contract, #13) = PotLocked
+           Simulation only: nothing was signed or submitted.

@@ -5,5 +5,5 @@ import nextTypeScript from "eslint-config-next/typescript";
 export default defineConfig([
   ...nextVitals,
   ...nextTypeScript,
-  globalIgnores([".next/**", "target/**", "src/generated/**", "mobile/**"]),
+  globalIgnores([".next/**", "target/**", "src/generated/**", "mobile/**", "design_handoff_pesapopote_redesign/**"]),
 ]);

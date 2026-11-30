@@ -34,16 +34,16 @@
 		<true/>
 	</dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string></string>
+	<string/>
 	<key>UIAppFonts</key>
 	<array>
-		<string>Satoshi-Light.ttf</string>
-		<string>Satoshi-Regular.ttf</string>
-		<string>Satoshi-Medium.ttf</string>
-		<string>Satoshi-Bold.ttf</string>
-		<string>GeneralSans-Medium.ttf</string>
-		<string>GeneralSans-Semibold.ttf</string>
-		<string>GeneralSans-Bold.ttf</string>
+		<string>PilcrowRounded-Semibold.ttf</string>
+		<string>Archivo-Regular.ttf</string>
+		<string>Archivo-SemiBold.ttf</string>
+		<string>Archivo-Medium.ttf</string>
+		<string>PilcrowRounded-Bold.ttf</string>
+		<string>BespokeStencil-Extrabold.ttf</string>
+		<string>Archivo-Bold.ttf</string>
 	</array>
 	<key>RCTNewArchEnabled</key>
 	<true/>

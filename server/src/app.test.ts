@@ -1,7 +1,12 @@
+import { and, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { buildApp } from "./app";
+import { getDatabase } from "../../src/server/db/client";
+import { activities, pots, savingsRules, users } from "../../src/server/db/schema";
+import { TESTNET_DEPLOYMENT } from "../../src/server/stellar/testnet";
+import { buildApp, depositToPot } from "./app";
 import { clearSessionsForTests } from "./auth";
+import { runPaydayRules, walletBalanceMinor } from "./payday";
 
 // DB-backed acceptance tests. They run when DATABASE_URL is set and skip
 // cleanly otherwise (e.g. dependency-free `pnpm test` runs).
@@ -116,6 +121,24 @@ describe.skipIf(!RUN_LIVE_TESTS)("flexible pot acceptance (spec §53)", () => {
       headers: auth(token),
     });
     expect((detail.json() as { pot: { balanceMinor: string } }).pot.balanceMinor).toBe("800000");
+
+    // Spec §57: Transaction Details names the network, hash and contract.
+    const feed = await app.inject({ method: "GET", url: "/v1/activity", headers: auth(token) });
+    const withdrawn = (feed.json() as { activities: { id: string; type: string }[] }).activities.find(
+      (entry) => entry.type === "WITHDRAWAL",
+    );
+    const txDetail = await app.inject({
+      method: "GET",
+      url: `/v1/activity/${withdrawn?.id}`,
+      headers: auth(token),
+    });
+    expect(txDetail.json()).toMatchObject({
+      stellar: {
+        network: "TESTNET",
+        transactionHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+        contractId: TESTNET_DEPLOYMENT.potEngineContractId,
+      },
+    });
   });
 });
 
@@ -186,6 +209,22 @@ describe.skipIf(!RUN_LIVE_TESTS)("locked pot acceptance (spec §55)", () => {
     };
     expect(body.pot.balanceMinor).toBe("500000");
     expect(body.recentActivity.map((entry) => entry.type)).toContain("WITHDRAWAL_BLOCKED");
+
+    // Get past the server's pre-check (its database copy now says "unlocked")
+    // so the contract itself has to refuse. That refusal is audited too.
+    await getDatabase().update(pots).set({ unlockAt: new Date("2020-01-01T00:00:00Z") }).where(eq(pots.id, potId));
+    const refused = await app.inject({
+      method: "POST",
+      url: `/v1/pots/${potId}/withdrawals`,
+      headers: auth(token),
+      payload: { amount: "1000" },
+    });
+    expect(refused.statusCode).toBe(423);
+    expect(refused.json()).toMatchObject({ error: { code: "LOCKED" } });
+    const after = await app.inject({ method: "GET", url: `/v1/pots/${potId}`, headers: auth(token) });
+    const afterBody = after.json() as { pot: { balanceMinor: string }; recentActivity: { type: string }[] };
+    expect(afterBody.pot.balanceMinor).toBe("500000");
+    expect(afterBody.recentActivity.filter((entry) => entry.type === "WITHDRAWAL_BLOCKED")).toHaveLength(2);
   });
 });
 
@@ -233,6 +272,83 @@ describe.skipIf(!RUN_LIVE_TESTS)("programmable savings acceptance (spec §56)", 
     const entries = (activity.json() as { activities: { type: string; amountMinor: string | null }[] }).activities;
     const auto = entries.find((entry) => entry.type === "AUTO_ALLOCATION");
     expect(auto?.amountMinor).toBe("200000");
+  });
+});
+
+describe.skipIf(!RUN_LIVE_TESTS)("payday deposit on Testnet", () => {
+  it("moves the amount once through the real deposit path and reports it in insights", async () => {
+    const db = getDatabase();
+    const { token, userId } = await signUp(undefined, "Payday");
+    const headers = auth(token);
+
+    const createPot = async (name: string) => {
+      const response = await app.inject({ method: "POST", url: "/v1/pots", headers, payload: { name, type: "FLEXIBLE" } });
+      expect(response.statusCode).toBe(201);
+      return (response.json() as { pot: { id: string } }).pot.id;
+    };
+    const rentId = await createPot("Rent");
+    const emergencyId = await createPot("Emergency Fund");
+    // 10% Autopilot split to Emergency Fund: the contract applies it to payday deposits too.
+    const percentage = await app.inject({
+      method: "POST",
+      url: "/v1/rules",
+      headers,
+      payload: { percentageBps: 1000, destinationPotId: emergencyId },
+    });
+    expect(percentage.statusCode).toBe(201);
+
+    const createPayday = (amount: string) =>
+      app.inject({
+        method: "POST",
+        url: "/v1/rules",
+        headers,
+        payload: { kind: "PAYDAY", amount, dayOfMonth: 28, destinationPotId: rentId },
+      });
+    expect((await createPayday("1500")).statusCode).toBe(201);
+    // More than the demo wallet holds: must be skipped, never attempted.
+    expect((await createPayday("900000000")).statusCode).toBe(201);
+    // Whatever today is, both rules are due on the 28th of an unclaimed month.
+    await db.update(savingsRules).set({ lastRunMonth: null }).where(eq(savingsRules.userId, userId));
+
+    // Real wallet read and real deposit for this user only; every other
+    // payday rule in the database looks unfunded and is left untouched.
+    const deps = {
+      balanceOf: async (id: string) => (id === userId ? walletBalanceMinor(id) : 0n),
+      deposit: depositToPot,
+    };
+    const before = await walletBalanceMinor(userId);
+    const first = await runPaydayRules(new Date("2031-03-28T09:00:00+03:00"), deps);
+    expect(first.deposited).toBe(1);
+    const second = await runPaydayRules(new Date("2031-03-28T10:00:00+03:00"), deps);
+    expect(second.deposited).toBe(0);
+    expect(before - (await walletBalanceMinor(userId))).toBe(150_000n);
+
+    const feed = await db
+      .select()
+      .from(activities)
+      .where(and(eq(activities.userId, userId), eq(activities.status, "COMPLETED")));
+    const moved = feed
+      .filter((row) => row.amountMinor !== null)
+      .map((row) => [row.type, row.potId, row.amountMinor]);
+    expect(moved).toHaveLength(2);
+    expect(moved).toContainEqual(["PAYDAY_DEPOSIT", rentId, 135_000n]);
+    expect(moved).toContainEqual(["AUTO_ALLOCATION", emergencyId, 15_000n]);
+
+    const potList = await app.inject({ method: "GET", url: "/v1/pots", headers });
+    const balances = Object.fromEntries(
+      (potList.json() as { pots: { id: string; balanceMinor: string }[] }).pots.map((pot) => [pot.id, pot.balanceMinor]),
+    );
+    expect(balances).toEqual({ [rentId]: "135000", [emergencyId]: "15000" });
+
+    const insights = await app.inject({ method: "GET", url: "/v1/insights", headers });
+    expect(insights.json()).toMatchObject({
+      totalBalanceMinor: "150000",
+      autoSavedThisMonthMinor: "150000",
+      streakWeeks: 1,
+    });
+
+    // Leave no test payday rules behind for the real scheduler to pick up.
+    await db.delete(users).where(eq(users.id, userId));
   });
 });
 
