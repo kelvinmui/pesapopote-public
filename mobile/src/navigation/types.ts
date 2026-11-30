@@ -1,25 +1,24 @@
 export type RootStackParamList = {
-  Tabs: undefined;
-  Phone: undefined;
+  Welcome: undefined;
   Verify: {phone: string};
-  ProfileSetup: {phone: string; code: string};
+  Name: {phone: string; code: string};
+  Tabs: {screen?: keyof TabsParamList} | undefined;
   PotDetail: {potId: string};
-  AddMoney: {potId: string; potName: string};
-  Withdraw: {potId: string; potName: string; balanceMinor: string};
-  TopUp: undefined;
-  MoveToPot: {amount?: string};
-  WithdrawChoice: undefined;
-  CashOut: {balanceMinor: string};
-  CreatePot: undefined;
-  Rules: undefined;
-  CreateRule: undefined;
+  /** Unified Add / Move flow. `destId` is a pot id or 'wallet' (add mode only). */
+  Money: {mode: 'add' | 'move'; destId?: string};
+  /** `sourceId` is a pot id or 'wallet'; omitted, the flow starts on the source list. */
+  Withdraw: {sourceId?: string} | undefined;
+  /** `category` is an icon key from CATEGORIES in data/visual.ts. */
+  CreatePot: {category?: string} | undefined;
+  CreateRule: {potId?: string} | undefined;
+  Receipt: {activityId: string};
   Notifications: undefined;
-  ActivityDetail: {activityId: string};
+  Profile: undefined;
 };
 
 export type TabsParamList = {
   Home: undefined;
   Pots: undefined;
+  Autopilot: undefined;
   Activity: undefined;
-  Profile: undefined;
 };

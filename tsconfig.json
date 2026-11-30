@@ -41,6 +41,7 @@
   ],
   "exclude": [
     "node_modules",
-    "mobile"
+    "mobile",
+    "design_handoff_pesapopote_redesign"
   ]
 }

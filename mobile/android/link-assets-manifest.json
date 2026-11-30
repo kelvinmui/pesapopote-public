@@ -1,0 +1,33 @@
+{
+  "migIndex": 1,
+  "data": [
+    {
+      "path": "assets/fonts/Archivo-Bold.ttf",
+      "sha1": "afa02c78ec25f7297164cc78976dc4132c43f407"
+    },
+    {
+      "path": "assets/fonts/Archivo-Medium.ttf",
+      "sha1": "13932f1f09a99dad460ebb2cb6ebcbe69a3b3640"
+    },
+    {
+      "path": "assets/fonts/Archivo-Regular.ttf",
+      "sha1": "f33b8dcd2018c57dbe3ac3c4128a953adf886b44"
+    },
+    {
+      "path": "assets/fonts/Archivo-SemiBold.ttf",
+      "sha1": "6c77bb9d8e4354ba0755e85d3ec93f0fa1435d15"
+    },
+    {
+      "path": "assets/fonts/BespokeStencil-Extrabold.ttf",
+      "sha1": "f0975f354d7addc810f001a19b7361258762dbc2"
+    },
+    {
+      "path": "assets/fonts/PilcrowRounded-Bold.ttf",
+      "sha1": "e776abbe3131d2f9ca72ffbc4f5e2ab63a499c63"
+    },
+    {
+      "path": "assets/fonts/PilcrowRounded-Semibold.ttf",
+      "sha1": "b7c27ab735e1d0a1174755cc37689eaf549cb656"
+    }
+  ]
+}

@@ -53,6 +53,7 @@ export const activityType = pgEnum("activity_type", [
   "RULE_DISABLED",
   "TOP_UP",
   "CASH_OUT",
+  "PAYDAY_DEPOSIT",
 ]);
 
 const timestamps = {
@@ -176,6 +177,11 @@ export const savingsRules = pgTable(
       .references(() => pots.id, { onDelete: "cascade" }),
     percentageBps: integer("percentage_bps"),
     fixedAmountMinor: bigint("fixed_amount_minor", { mode: "bigint" }),
+    // FIXED rules are payday rules: `fixedAmountMinor` moves from the wallet
+    // to the pot on `dayOfMonth` (Africa/Nairobi). `lastRunMonth` ("YYYY-MM")
+    // is the scheduler's claim so a rule never deposits twice in one month.
+    dayOfMonth: integer("day_of_month"),
+    lastRunMonth: text("last_run_month"),
     active: boolean("active").default(true).notNull(),
     chainTransactionId: uuid("chain_transaction_id").references(
       () => blockchainTransactions.id,
@@ -185,14 +191,14 @@ export const savingsRules = pgTable(
   },
   (table) => [
     index("savings_rules_user_id_idx").on(table.userId),
-    uniqueIndex("savings_rules_one_active_per_user_idx")
+    uniqueIndex("savings_rules_one_active_percentage_per_user_idx")
       .on(table.userId)
-      .where(sql`${table.active} = true`),
+      .where(sql`${table.active} = true AND ${table.type} = 'PERCENTAGE'`),
     check(
       "savings_rules_valid_shape",
       sql`(
-        (${table.type} = 'PERCENTAGE' AND ${table.percentageBps} BETWEEN 1 AND 10000 AND ${table.fixedAmountMinor} IS NULL)
-        OR (${table.type} = 'FIXED' AND ${table.fixedAmountMinor} > 0 AND ${table.percentageBps} IS NULL)
+        (${table.type} = 'PERCENTAGE' AND ${table.percentageBps} BETWEEN 1 AND 10000 AND ${table.fixedAmountMinor} IS NULL AND ${table.dayOfMonth} IS NULL)
+        OR (${table.type} = 'FIXED' AND ${table.fixedAmountMinor} > 0 AND ${table.percentageBps} IS NULL AND ${table.dayOfMonth} BETWEEN 1 AND 28)
       )`,
     ),
   ],

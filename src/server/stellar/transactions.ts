@@ -33,6 +33,8 @@ export type RequestPayload =
       creditSourceMinor: string;
       allocationMinor: string;
       destinationPotId: string | null;
+      /** Set for scheduled payday deposits; plain deposits omit it. */
+      activityType?: "PAYDAY_DEPOSIT";
     }
   | { kind: "withdraw"; amountMinor: string }
   | {
@@ -429,7 +431,7 @@ export async function projectConfirmedOperation(tx: Db, op: OperationRow): Promi
       userId: op.userId,
       potId: op.potId,
       relatedPotId: payload.destinationPotId,
-      type: "DEPOSIT",
+      type: payload.activityType ?? "DEPOSIT",
       amountMinor: BigInt(payload.creditSourceMinor),
       status: "COMPLETED",
       blockchainTransactionId: op.id,
@@ -506,15 +508,15 @@ export async function projectConfirmedOperation(tx: Db, op: OperationRow): Promi
   }
 }
 
-export async function activityTransactionHash(
+export async function activityTransaction(
   db: Db,
   blockchainTransactionId: string | null,
-): Promise<string | null> {
+): Promise<{ hash: string; contractId: string } | null> {
   if (!blockchainTransactionId) {
     return null;
   }
   const rows = await db
-    .select({ hash: blockchainTransactions.transactionHash })
+    .select({ hash: blockchainTransactions.transactionHash, contractId: blockchainTransactions.contractId })
     .from(blockchainTransactions)
     .where(
       and(
@@ -523,5 +525,6 @@ export async function activityTransactionHash(
       ),
     )
     .limit(1);
-  return rows[0]?.hash ?? null;
+  const row = rows[0];
+  return row?.hash ? { hash: row.hash, contractId: row.contractId } : null;
 }

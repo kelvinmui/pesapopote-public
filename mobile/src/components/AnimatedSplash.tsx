@@ -1,11 +1,12 @@
 import React, {useEffect, useRef} from 'react';
-import {AccessibilityInfo, Animated, Easing, StyleSheet, Text} from 'react-native';
+import {AccessibilityInfo, Animated, Easing, StyleSheet} from 'react-native';
 
-import {font} from '../theme';
+import {color} from '../theme';
+import {LogoMark, Wordmark} from './Logo';
 
 /**
  * Animated brand splash. iOS launch storyboards are static snapshots, so the
- * storyboard (deep green + wordmark) acts as frame one and this overlay plays
+ * storyboard (ink + centred mark) acts as frame one and this overlay plays
  * the motion on top, then fades away to reveal the app.
  *
  * Transform + opacity only, ease-out entrances, ~1.2s total. Skipped quickly
@@ -69,40 +70,23 @@ export function AnimatedSplash({onDone}: {onDone: () => void}) {
 
   return (
     <Animated.View style={[styles.container, {opacity: container}]}>
-      <Animated.Text
-        style={[
-          styles.wordmark,
-          {
-            opacity: wordmark,
-            transform: [
-              {
-                scale: wordmark.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [0.94, 1],
-                }),
-              },
-            ],
-          },
-        ]}>
-        Pesapopote
-      </Animated.Text>
-      <Animated.Text
-        style={[
-          styles.tagline,
-          {
-            opacity: tagline,
-            transform: [
-              {
-                translateY: tagline.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [8, 0],
-                }),
-              },
-            ],
-          },
-        ]}>
-        SAVE TOWARD WHAT MATTERS
-      </Animated.Text>
+      <Animated.View
+        style={{
+          opacity: wordmark,
+          transform: [{scale: wordmark.interpolate({inputRange: [0, 1], outputRange: [0.94, 1]})}],
+        }}>
+        <LogoMark width={92} />
+      </Animated.View>
+      <Animated.View
+        style={{
+          position: 'absolute',
+          top: '50%',
+          marginTop: 80,
+          opacity: tagline,
+          transform: [{translateY: tagline.interpolate({inputRange: [0, 1], outputRange: [8, 0]})}],
+        }}>
+        <Wordmark size={36} textColor={color.cream} potColor={color.udongoOnInk} />
+      </Animated.View>
     </Animated.View>
   );
 }
@@ -111,22 +95,7 @@ const styles = StyleSheet.create({
   container: {
     ...StyleSheet.absoluteFill,
     alignItems: 'center',
-    backgroundColor: '#0C3B2E',
+    backgroundColor: color.ink,
     justifyContent: 'center',
-  },
-  wordmark: {
-    color: '#FFFFFF',
-    fontFamily: font.display,
-    fontSize: 40,
-    fontWeight: '700',
-    letterSpacing: -0.5,
-  },
-  tagline: {
-    color: '#CCEEDC',
-    fontFamily: font.family,
-    fontSize: 13,
-    fontWeight: '500',
-    letterSpacing: 2,
-    marginTop: 8,
   },
 });

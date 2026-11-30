@@ -1,72 +1,56 @@
-import React, {useCallback, useRef, useState} from 'react';
-import {
-  Animated,
-  Easing,
-  FlatList,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useColorScheme,
-  View,
-} from 'react-native';
-import {useFocusEffect, useNavigation} from '@react-navigation/native';
-import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
+import React, {useCallback, useState} from 'react';
+import {Pressable, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
+import {type CompositeNavigationProp, useFocusEffect, useNavigation} from '@react-navigation/native';
 import type {BottomTabNavigationProp} from '@react-navigation/bottom-tabs';
-import {ArrowUpFromLine, Bell, BookOpen, Briefcase, ChevronRight, Palmtree, Plus, ShieldCheck, TrendingUp, X, Zap} from 'lucide-react-native';
+import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 
-import {api, ApiError, type Insights, type Pot} from '../api/client';
-import {formatMinorUnits, greetingFor} from '../api/format';
+import {api, ApiError, type Activity, type Pot, type SavingsRule} from '../api/client';
 import {useAuth} from '../auth/AuthContext';
-import {PotCard} from '../components/PotCard';
-import {PotTile, type TileColors} from '../components/PotTile';
-import {Heading, Notice, Screen, Subtext, TestnetBanner} from '../components/ui';
-import {getPref, lastSeenKey} from '../storage/prefs';
-import {isNotifiable, unreadIds} from './Notifications';
+import {Jar} from '../components/Jar';
+import {ActivityRow, Amount, Eyebrow, T, TAB_SCREEN_BOTTOM, Tile, useTopPad} from '../components/kit';
+import {kes, potVisual, ruleVisual} from '../data/visual';
+import {Icon} from '../Icon';
+import type {IconName} from '../icons';
 import type {RootStackParamList, TabsParamList} from '../navigation/types';
-import {lightPalette, darkPalette, fontSizes, font, spacing, fontWeights, borderRadius} from '../theme';
+import {getPref, lastSeenKey} from '../storage/prefs';
+import {arch, color, font} from '../theme';
+import {unreadIds} from './Notifications';
 
-const CARD_WIDTH = 300;
-const CARD_GAP = 12;
+type Nav = CompositeNavigationProp<
+  BottomTabNavigationProp<TabsParamList, 'Home'>,
+  NativeStackNavigationProp<RootStackParamList>
+>;
 
-export function DashboardScreen() {
-  const palette = useColorScheme() === 'dark' ? darkPalette : lightPalette;
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const tabs = useNavigation<BottomTabNavigationProp<TabsParamList>>();
+function greeting(hour = new Date().getHours()): string {
+  return hour < 12 ? 'Habari za asubuhi' : hour < 16 ? 'Habari za mchana' : hour < 19 ? 'Habari za jioni' : 'Habari za usiku';
+}
+
+function Pill({label, icon, dark, onPress}: {label: string; icon: IconName; dark?: boolean; onPress: () => void}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={[styles.pill, dark ? styles.pillDark : null]}>
+      <Icon name={icon} size={16} color={dark ? color.cream : color.ink} strokeWidth={dark ? 2.6 : 2.4} />
+      <T style={[styles.pillText, dark ? {color: color.cream} : null]}>{label}</T>
+    </Pressable>
+  );
+}
+
+export function HomeScreen() {
+  const navigation = useNavigation<Nav>();
   const {state} = useAuth();
+  const top = useTopPad();
   const [pots, setPots] = useState<Pot[]>([]);
   const [total, setTotal] = useState('0');
-  const [balance, setBalance] = useState('0');
-  const [insights, setInsights] = useState<Insights | null>(null);
-  const [unread, setUnread] = useState(0);
+  const [wallet, setWallet] = useState<string | null>(null);
+  const [streak, setStreak] = useState(0);
+  const [rules, setRules] = useState<SavingsRule[]>([]);
+  const [recent, setRecent] = useState<Activity[]>([]);
+  const [hasUnread, setHasUnread] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [fabOpen, setFabOpen] = useState(false);
-  const fabAnim = useRef(new Animated.Value(0)).current;
-
-  const toggleFab = useCallback(() => {
-    const toValue = fabOpen ? 0 : 1;
-    setFabOpen(!fabOpen);
-    Animated.timing(fabAnim, {
-      toValue,
-      duration: 200,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [fabAnim, fabOpen]);
-
-  const closeFab = useCallback(() => {
-    if (fabOpen) {
-      setFabOpen(false);
-      Animated.timing(fabAnim, {
-        toValue: 0,
-        duration: 160,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }).start();
-    }
-  }, [fabAnim, fabOpen]);
 
   const load = useCallback(async () => {
     if (state.status !== 'signed-in') {
@@ -75,21 +59,21 @@ export function DashboardScreen() {
     setRefreshing(true);
     setError(null);
     try {
-      const [result, insightResult, activityResult, walletResult] = await Promise.all([
+      const [potResult, activityResult, ruleResult, insights, walletResult] = await Promise.all([
         api.pots(state.token),
-        api.insights(state.token),
         api.activity(state.token),
+        api.rules(state.token),
+        api.insights(state.token).catch(() => null),
         api.wallet(state.token).catch(() => null),
       ]);
-      setPots(result.pots);
-      setTotal(result.totalBalanceMinor);
-      setInsights(insightResult);
+      setPots(potResult.pots);
+      setTotal(potResult.totalBalanceMinor);
+      setRules(ruleResult.rules);
+      setRecent(activityResult.activities.slice(0, 3));
+      setStreak(insights?.streakWeeks ?? 0);
+      setWallet(walletResult?.balanceMinor ?? null);
       const seen = await getPref(lastSeenKey(state.profile.id));
-      const notifiable = activityResult.activities.filter(entry => isNotifiable(entry.type));
-      setUnread(unreadIds(notifiable, seen).size);
-      if (walletResult) {
-        setBalance(walletResult.balanceMinor);
-      }
+      setHasUnread(unreadIds(activityResult.activities, seen).size > 0);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not load your pots.');
     } finally {
@@ -103,634 +87,218 @@ export function DashboardScreen() {
     }, [load]),
   );
 
-  const firstName = state.status === 'signed-in' ? state.profile.firstName : '';
-  const closest = insights?.closestGoal ?? null;
-  const initial = (firstName || 'S').charAt(0).toUpperCase();
-
-  const goAction = useCallback(
-    (screen: 'CreatePot' | 'Rules') => {
-      closeFab();
-      navigation.navigate(screen);
-    },
-    [closeFab, navigation],
-  );
+  const profile = state.status === 'signed-in' ? state.profile : null;
+  const initials = ((profile?.firstName ?? '').charAt(0) + (profile?.lastName ?? '').charAt(0)).toUpperCase();
+  const active = rules.filter(r => r.active);
+  const pctRule = active.find(r => r.kind === 'PERCENTAGE');
+  const autoLine = pctRule
+    ? `${ruleVisual(pctRule).title.replace('Save ', '')} → ${pctRule.destinationName}`
+    : 'No percentage rule on';
+  const openMove = () => navigation.navigate('Money', {mode: 'move'});
 
   return (
-    <Screen palette={palette}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} />}>
-        <View style={styles.topBar}>
-          <View style={styles.identity}>
-            <TouchableOpacity
-              style={[styles.avatar, {backgroundColor: palette.accentSoft}]}
-              onPress={() => tabs.navigate('Profile')}
-              accessibilityRole="button"
-              accessibilityLabel="Open profile">
-              <Text style={[styles.avatarText, {color: palette.accent}]}>{initial}</Text>
-            </TouchableOpacity>
-            <View>
-              <Text style={[styles.greetingSmall, {color: palette.textSecondary}]}>{greetingFor()}</Text>
-              <Text style={[styles.greetingName, {color: palette.textPrimary}]}>{firstName || 'saver'}</Text>
-            </View>
-          </View>
-          <TouchableOpacity
-            style={styles.bell}
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={{paddingTop: top, paddingBottom: TAB_SCREEN_BOTTOM}}
+      showsVerticalScrollIndicator={false}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={color.muted} />}>
+      <View style={styles.header}>
+        <View style={styles.headerText}>
+          <T style={styles.greeting}>{greeting()}</T>
+          <T numberOfLines={1} style={styles.name}>
+            {profile?.firstName}
+          </T>
+        </View>
+        <View style={styles.headerButtons}>
+          <Pressable
             onPress={() => navigation.navigate('Notifications')}
             accessibilityRole="button"
-            accessibilityLabel="Notifications">
-            <Bell color={palette.textPrimary} size={22} />
-            {unread > 0 ? <View style={[styles.badge, {backgroundColor: palette.destructive}]} /> : null}
-          </TouchableOpacity>
+            accessibilityLabel={hasUnread ? 'Notifications, unread' : 'Notifications'}
+            style={[styles.round, {backgroundColor: color.paper}]}>
+            <Icon name="bell" size={21} />
+            {hasUnread ? <View style={styles.dot} /> : null}
+          </Pressable>
+          <Pressable
+            onPress={() => navigation.navigate('Profile')}
+            accessibilityRole="button"
+            accessibilityLabel="Profile"
+            style={[styles.round, {backgroundColor: color.bahari}]}>
+            <T style={styles.initials}>{initials}</T>
+          </Pressable>
         </View>
-        <View style={styles.hero}>
-          <Text style={styles.heroEyebrow}>TOTAL SAVINGS</Text>
-          <Text style={styles.heroTotal}>{formatMinorUnits(total)}</Text>
-          <View style={styles.balanceRow}>
-            <Text style={styles.balanceLabel}>Balance</Text>
-            <Text style={styles.balanceValue}>{formatMinorUnits(balance)}</Text>
-          </View>
-          {insights ? (
-            <View style={styles.heroMeta}>
-              <TrendingUp color="#8FE3B0" size={15} />
-              <Text style={styles.heroMetaText}>
-                {formatMinorUnits(insights.monthToDateMinor)} saved this month
-                {insights.activePots > 0
-                  ? ` · ${insights.activePots} ${insights.activePots === 1 ? 'pot' : 'pots'}`
-                  : ''}
-              </Text>
-            </View>
-          ) : null}
-          <View style={styles.heroActions}>
-            <TouchableOpacity
-              style={styles.heroAdd}
-              onPress={() => navigation.navigate('TopUp')}
-              accessibilityRole="button"
-              accessibilityLabel="Add money">
-              <Plus color="#0C3B2E" size={17} strokeWidth={2.5} />
-              <Text style={styles.heroAddText}>Add</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.heroWithdraw}
-              onPress={() => navigation.navigate('WithdrawChoice')}
-              accessibilityRole="button"
-              accessibilityLabel="Withdraw">
-              <ArrowUpFromLine color="#FFFFFF" size={17} strokeWidth={2.5} />
-              <Text style={styles.heroWithdrawText}>Withdraw</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {error ? <Notice palette={palette} tone="error" text={error} /> : null}
-
-        <View style={styles.sectionRow}>
-          <Text style={[styles.section, {color: palette.textSecondary}]}>YOUR POTS</Text>
-          {pots.length > 0 ? (
-            <TouchableOpacity
-              style={styles.seeAll}
-              onPress={() => tabs.navigate('Pots')}
-              accessibilityRole="button"
-              accessibilityLabel="See all pots">
-              <Text style={[styles.seeAllText, {color: palette.accent}]}>See all</Text>
-              <ChevronRight color={palette.accent} size={15} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-        {pots.length === 0 && !refreshing ? (
-          <View style={styles.empty}>
-            <Subtext
-              palette={palette}
-              text="You haven't created a Pot yet. Create your first Pot and start working toward something that matters."
-            />
-          </View>
-        ) : (
-          <FlatList
-            data={pots}
-            keyExtractor={pot => pot.id}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            snapToInterval={CARD_WIDTH + CARD_GAP}
-            decelerationRate="fast"
-            contentContainerStyle={styles.carousel}
-            renderItem={({item}) => (
-              <View style={styles.cardWrap}>
-                <PotCard
-                  palette={palette}
-                  pot={item}
-                  onPress={() => navigation.navigate('PotDetail', {potId: item.id})}
-                />
-              </View>
-            )}
-          />
-        )}
-
-        {closest ? (
-          <View
-            style={[
-              styles.nudge,
-              {backgroundColor: palette.surfaceRaised, borderColor: palette.borderDefault},
-            ]}>
-            <Zap color={palette.accent} size={17} />
-            <Text style={[styles.nudgeText, {color: palette.textPrimary}]}>
-              {closest.name} is closest at {closest.progress ?? 0}%
-              {closest.pacing
-                ? ` · ${formatMinorUnits(closest.pacing.weeklyMinor)}/week to finish`
-                : ''}
-            </Text>
-          </View>
-        ) : null}
-
-        <TestnetBanner palette={palette} />
-      </ScrollView>
-      <View style={styles.fabZone} pointerEvents="box-none">
-        {fabOpen ? (
-          <Animated.View
-            style={[
-              styles.fabItem,
-              {
-                opacity: fabAnim,
-                transform: [
-                  {
-                    translateY: fabAnim.interpolate({inputRange: [0, 1], outputRange: [12, 0]}),
-                  },
-                ],
-              },
-            ]}>
-            <Text style={styles.fabLabel}>Savings Rules</Text>
-            <TouchableOpacity
-              style={[styles.fabMini, {backgroundColor: palette.surfaceRaised, borderColor: palette.borderDefault}]}
-              onPress={() => goAction('Rules')}
-              accessibilityRole="button"
-              accessibilityLabel="Open savings rules">
-              <Zap color={palette.accent} size={19} />
-            </TouchableOpacity>
-          </Animated.View>
-        ) : null}
-        {fabOpen ? (
-          <Animated.View
-            style={[
-              styles.fabItem,
-              {
-                opacity: fabAnim,
-                transform: [
-                  {
-                    translateY: fabAnim.interpolate({inputRange: [0, 1], outputRange: [12, 0]}),
-                  },
-                ],
-              },
-            ]}>
-            <Text style={styles.fabLabel}>Create Pot</Text>
-            <TouchableOpacity
-              style={[styles.fabMini, {backgroundColor: palette.surfaceRaised, borderColor: palette.borderDefault}]}
-              onPress={() => goAction('CreatePot')}
-              accessibilityRole="button"
-              accessibilityLabel="Create pot">
-              <Plus color={palette.accent} size={19} strokeWidth={2.5} />
-            </TouchableOpacity>
-          </Animated.View>
-        ) : null}
-        <TouchableOpacity
-          style={[styles.fabMain, {backgroundColor: palette.accent}]}
-          onPress={toggleFab}
-          accessibilityRole="button"
-          accessibilityLabel={fabOpen ? 'Close quick actions' : 'Open quick actions'}>
-          {fabOpen ? (
-            <X color="#FFFFFF" size={22} strokeWidth={2.5} />
-          ) : (
-            <Plus color="#FFFFFF" size={22} strokeWidth={2.5} />
-          )}
-        </TouchableOpacity>
       </View>
-    </Screen>
-  );
-}
 
-const SUGGESTIONS: {name: string; blurb: string; icon: 'shield' | 'book' | 'palmtree' | 'briefcase'}[] = [
-  {name: 'Emergency Fund', blurb: 'Cover 3 months of expenses', icon: 'shield'},
-  {name: 'School Fees', blurb: 'Next term, sorted early', icon: 'book'},
-  {name: 'Holiday', blurb: 'December getaway fund', icon: 'palmtree'},
-  {name: 'Business Float', blurb: 'Stock top-up reserve', icon: 'briefcase'},
-];
-
-function SuggestionIcon({color, icon}: {color: string; icon: (typeof SUGGESTIONS)[number]['icon']}) {
-  if (icon === 'book') {
-    return <BookOpen color={color} size={20} />;
-  }
-  if (icon === 'palmtree') {
-    return <Palmtree color={color} size={20} />;
-  }
-  if (icon === 'briefcase') {
-    return <Briefcase color={color} size={20} />;
-  }
-  return <ShieldCheck color={color} size={20} />;
-}
-
-export function PotsScreen() {
-  const palette = useColorScheme() === 'dark' ? darkPalette : lightPalette;
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const {state} = useAuth();
-  const [pots, setPots] = useState<Pot[]>([]);
-  const [refreshing, setRefreshing] = useState(false);
-
-  const load = useCallback(async () => {
-    if (state.status !== 'signed-in') {
-      return;
-    }
-    setRefreshing(true);
-    try {
-      const result = await api.pots(state.token);
-      setPots(result.pots);
-    } catch {
-      // Dashboard surfaces errors; keep this list quiet on failures.
-    } finally {
-      setRefreshing(false);
-    }
-  }, [state]);
-
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
-  );
-
-  const tiles: TileColors[] = [
-    {background: palette.accentSoft, ink: palette.accent},
-    {background: palette.goldSoft, ink: palette.gold},
-    {background: palette.skySoft, ink: palette.sky},
-    {background: palette.surfaceOverlay, ink: palette.textSecondary},
-  ];
-
-  return (
-    <Screen palette={palette}>
-      <FlatList
-        data={pots}
-        keyExtractor={pot => pot.id}
-        numColumns={2}
-        columnWrapperStyle={styles.gridRow}
-        contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} />}
-        ListHeaderComponent={
-          <Heading palette={palette} text="Your Pots" fontSize={fontSizes.lg} fontWeight={fontWeights.medium} />
-        }
-        renderItem={({item, index}) => (
-          <View style={styles.gridItem}>
-            <PotTile
-              palette={palette}
-              pot={item}
-              colors={tiles[index % tiles.length] ?? tiles[0]!}
-              onPress={() => navigation.navigate('PotDetail', {potId: item.id})}
+      <View style={styles.totals}>
+        <Eyebrow tracking={0.18}>TOTAL SAVINGS</Eyebrow>
+        <Amount value={kes(total)} size={60} style={styles.total} />
+        <View style={styles.segs}>
+          {pots.map(p => (
+            <View
+              key={p.id}
+              style={[styles.seg, {flex: Math.max(1, Number(p.balanceMinor)), backgroundColor: potVisual(p).bg}]}
             />
-          </View>
-        )}
-        ListFooterComponent={
-          <View>
-            <Text style={[styles.section, {color: palette.textSecondary, marginTop: spacing.xl}]}>
-              SUGGESTED FOR YOU
-            </Text>
-            <FlatList
-              data={SUGGESTIONS}
-              keyExtractor={item => item.name}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.carousel}
-              renderItem={({item}) => (
-                <TouchableOpacity
-                  style={[
-                    styles.suggestion,
-                    {backgroundColor: palette.surfaceRaised, borderColor: palette.borderDefault},
-                  ]}
-                  onPress={() => navigation.navigate('CreatePot')}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Create ${item.name} pot`}>
-                  <View style={[styles.suggestionIcon, {backgroundColor: palette.accentSoft}]}>
-                    <SuggestionIcon color={palette.accent} icon={item.icon} />
-                  </View>
-                  <Text style={[styles.suggestionName, {color: palette.textPrimary}]}>{item.name}</Text>
-                  <Text style={[styles.suggestionBlurb, {color: palette.textSecondary}]}>{item.blurb}</Text>
-                  <View style={styles.suggestionAdd}>
-                    <Plus color={palette.accent} size={15} strokeWidth={2.5} />
-                    <Text style={[styles.suggestionAddText, {color: palette.accent}]}>Start saving</Text>
-                  </View>
-                </TouchableOpacity>
-              )}
-            />
-            <TouchableOpacity
-              style={[styles.action, {backgroundColor: palette.accent, marginTop: spacing.lg}]}
-              onPress={() => navigation.navigate('CreatePot')}
-              accessibilityRole="button"
-              accessibilityLabel="Create Pot">
-              <View style={styles.actionContent}>
-                <Plus color="#FFFFFF" size={17} strokeWidth={2.5} />
-                <Text style={styles.actionText}>Create Pot</Text>
-              </View>
-            </TouchableOpacity>
-          </View>
-        }
-      />
-    </Screen>
+          ))}
+        </View>
+        <View style={styles.walletRow}>
+          <Pressable onPress={openMove} hitSlop={12} accessibilityRole="button" accessibilityLabel="Sort wallet money into pots">
+            <T style={styles.walletText}>
+              Wallet · KES {kes(wallet)} unsorted <T style={[styles.walletText, {color: color.udongo}]}>· Sort it →</T>
+            </T>
+          </Pressable>
+          {streak > 0 ? <T style={[styles.walletText, {color: color.mwitu}]}>{streak}-week streak</T> : null}
+        </View>
+        {error ? <T style={styles.error}>{error}</T> : null}
+      </View>
+
+      <View style={styles.pills}>
+        <View style={styles.pillWide}>
+          <Pill dark label="Add money" icon="add" onPress={() => navigation.navigate('Money', {mode: 'add', destId: 'wallet'})} />
+        </View>
+        <View style={styles.pillSlot}>
+          <Pill label="Move" icon="move" onPress={openMove} />
+        </View>
+        <View style={styles.pillSlot}>
+          <Pill label="Out" icon="withdraw" onPress={() => navigation.navigate('Withdraw')} />
+        </View>
+      </View>
+
+      <View style={[styles.sectionRow, {paddingBottom: 12}]}>
+        <T style={styles.h2}>Your pots</T>
+        <Pressable onPress={() => navigation.navigate('Pots')} hitSlop={14} accessibilityRole="button">
+          <T style={styles.link}>See all →</T>
+        </Pressable>
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.carousel}>
+        {pots.map(p => (
+          <Jar key={p.id} pot={p} size="home" width={146} onPress={() => navigation.navigate('PotDetail', {potId: p.id})} />
+        ))}
+        <Pressable
+          onPress={() => navigation.navigate('CreatePot')}
+          accessibilityRole="button"
+          accessibilityLabel="New pot"
+          style={[styles.ghost, arch(110)]}>
+          <Icon name="add" size={22} color={color.muted} strokeWidth={2.4} />
+          <T style={styles.ghostText}>New pot</T>
+        </Pressable>
+      </ScrollView>
+
+      <Pressable
+        onPress={() => navigation.navigate('Autopilot')}
+        accessibilityRole="button"
+        accessibilityLabel={`Autopilot, ${active.length} on. ${autoLine}`}
+        style={styles.auto}>
+        <Tile icon="auto" bg={color.zafarani} fg={color.ink} iconSize={20} />
+        <View style={styles.autoText}>
+          <Eyebrow size={10.5} style={{color: color.zafarani}}>
+            AUTOPILOT · {active.length} ON
+          </Eyebrow>
+          <T style={styles.autoLine}>{autoLine}</T>
+        </View>
+        <Icon name="chevron" size={18} color={color.cream} />
+      </Pressable>
+
+      <View style={[styles.sectionRow, {paddingBottom: 8}]}>
+        <T style={styles.h3}>Recent</T>
+        <Pressable onPress={() => navigation.navigate('Activity')} hitSlop={14} accessibilityRole="button">
+          <T style={styles.link}>All activity →</T>
+        </Pressable>
+      </View>
+      <View style={styles.recent}>
+        {recent.length === 0 ? <T style={styles.empty}>No activity yet. Add money to get started.</T> : null}
+        {recent.map(a => (
+          <ActivityRow key={a.id} activity={a} onPress={() => navigation.navigate('Receipt', {activityId: a.id})} />
+        ))}
+      </View>
+      <T style={styles.testnet}>Testnet demo only. No real or redeemable KES is processed.</T>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {
-    paddingBottom: 120,
-  },
-  topBar: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: spacing.xs,
-  },
-  avatar: {
-    alignItems: 'center',
-    borderRadius: 22,
-    height: 44,
-    justifyContent: 'center',
-    width: 44,
-  },
-  avatarText: {
-    fontFamily: font.display,
-    fontSize: fontSizes.xl,
-    fontWeight: fontWeights.semibold,
-  },
-  bell: {
-    alignItems: 'center',
-    height: 44,
-    justifyContent: 'center',
-    width: 44,
-  },
-  badge: {
-    borderRadius: 5,
-    height: 10,
+  screen: {flex: 1, backgroundColor: color.cream},
+  header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 4, paddingHorizontal: 20},
+  headerText: {flex: 1, minWidth: 0},
+  greeting: {fontFamily: font.bodyMedium, fontSize: 13, lineHeight: 15.6, color: color.muted},
+  name: {fontFamily: font.display, fontSize: 30, lineHeight: 31.5, letterSpacing: -0.6},
+  headerButtons: {flexDirection: 'row', gap: 8},
+  round: {width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center'},
+  dot: {
     position: 'absolute',
-    right: 10,
-    top: 10,
-    width: 10,
+    top: 8,
+    right: 9,
+    width: 13,
+    height: 13,
+    borderRadius: 6.5,
+    backgroundColor: color.udongo,
+    borderWidth: 2,
+    borderColor: color.paper,
   },
-  hero: {
-    backgroundColor: '#0C3B2E',
-    borderRadius: borderRadius.lg,
-    marginTop: spacing.sm,
-    padding: spacing.xl,
-  },
-  identity: {
+  initials: {fontFamily: font.display, fontSize: 15, lineHeight: 15, color: color.cream},
+  totals: {paddingTop: 22, paddingHorizontal: 20},
+  total: {marginTop: 8},
+  segs: {flexDirection: 'row', gap: 3, height: 12, marginTop: 14},
+  seg: {borderRadius: 6},
+  walletRow: {flexDirection: 'row', justifyContent: 'space-between', marginTop: 10},
+  walletText: {fontFamily: font.bodySemi, fontSize: 12, lineHeight: 12, color: color.muted},
+  error: {fontFamily: font.bodySemi, fontSize: 13, lineHeight: 18.2, color: color.udongo, marginTop: 12},
+  pills: {flexDirection: 'row', gap: 8, paddingTop: 18, paddingHorizontal: 20},
+  pillWide: {flex: 1.3},
+  pillSlot: {flex: 1},
+  pill: {
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: color.paper,
+    flexDirection: 'row',
     alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  greetingSmall: {
-    fontFamily: font.family,
-    fontSize: fontSizes.sm,
-  },
-  greetingName: {
-    fontFamily: font.display,
-    fontSize: fontSizes.lg,
-    fontWeight: fontWeights.semibold,
-  },
-  heroEyebrow: {
-    color: '#8FE3B0',
-    fontFamily: font.family,
-    fontSize: fontSizes.xs,
-    fontWeight: fontWeights.semibold,
-    letterSpacing: 1.5,
-  },
-  heroTotal: {
-    color: '#FFFFFF',
-    fontFamily: font.display,
-    fontSize: 44,
-    fontWeight: fontWeights.semibold,
-    letterSpacing: -0.5,
-    marginTop: spacing.xs,
-  },
-  heroMeta: {
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    borderRadius: borderRadius.pill,
-    flexDirection: 'row',
-    gap: spacing.xs,
-    marginTop: spacing.lg,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    alignSelf: 'flex-start',
-  },
-  heroMetaText: {
-    color: '#FFFFFF',
-    fontFamily: font.family,
-    fontSize: fontSizes.sm,
-    fontWeight: fontWeights.medium,
-  },
-  balanceRow: {
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    borderRadius: borderRadius.md,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: spacing.lg,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  balanceLabel: {
-    color: '#CCEEDC',
-    fontFamily: font.family,
-    fontSize: fontSizes.sm,
-    fontWeight: fontWeights.medium,
-  },
-  balanceValue: {
-    color: '#FFFFFF',
-    fontFamily: font.display,
-    fontSize: fontSizes.lg,
-    fontWeight: fontWeights.semibold,
-  },
-  heroActions: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginTop: spacing.md,
-  },
-  heroAdd: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: borderRadius.md,
-    flex: 1,
-    flexDirection: 'row',
-    gap: spacing.xs,
     justifyContent: 'center',
-    paddingVertical: spacing.md,
+    gap: 6,
   },
-  heroAddText: {
-    color: '#0C3B2E',
-    fontFamily: font.family,
-    fontSize: fontSizes.md,
-    fontWeight: fontWeights.semibold,
-  },
-  heroWithdraw: {
-    alignItems: 'center',
-    borderColor: 'rgba(255, 255, 255, 0.45)',
-    borderRadius: borderRadius.md,
-    borderWidth: 1,
-    flex: 1,
-    flexDirection: 'row',
-    gap: spacing.xs,
-    justifyContent: 'center',
-    paddingVertical: spacing.md,
-  },
-  heroWithdrawText: {
-    color: '#FFFFFF',
-    fontFamily: font.family,
-    fontSize: fontSizes.md,
-    fontWeight: fontWeights.semibold,
-  },
-  section: {
-    fontFamily: font.family,
-    fontSize: fontSizes.sm,
-    fontWeight: fontWeights.semibold,
-    letterSpacing: 1.5,
-  },
+  pillDark: {backgroundColor: color.ink},
+  pillText: {fontFamily: font.bodyBold, fontSize: 14, lineHeight: 14},
   sectionRow: {
-    alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginTop: spacing.xl,
+    alignItems: 'baseline',
+    paddingTop: 24,
+    paddingHorizontal: 20,
   },
-  seeAll: {
+  h2: {fontFamily: font.display, fontSize: 22, lineHeight: 22, letterSpacing: -0.22},
+  h3: {fontFamily: font.display, fontSize: 18, lineHeight: 18},
+  link: {fontFamily: font.bodyBold, fontSize: 13, lineHeight: 13, color: color.udongo},
+  carousel: {gap: 10, paddingHorizontal: 20},
+  ghost: {
+    width: 110,
+    height: 212,
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: '#C9BBA4',
     alignItems: 'center',
-    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 8,
   },
-  seeAllText: {
-    fontFamily: font.family,
-    fontSize: fontSizes.sm,
-    fontWeight: fontWeights.semibold,
-  },
-  empty: {
-    marginTop: spacing.xs,
-  },
-  carousel: {
-    paddingRight: spacing.xl,
-  },
-  cardWrap: {
-    marginRight: CARD_GAP,
-    width: CARD_WIDTH,
-  },
-  gridRow: {
-    gap: CARD_GAP,
-    marginTop: spacing.sm,
-  },
-  gridItem: {
-    flex: 1,
-  },
-  suggestion: {
-    borderRadius: borderRadius.lg,
-    borderWidth: 1,
-    marginRight: CARD_GAP,
-    padding: spacing.lg,
-    width: 220,
-  },
-  suggestionIcon: {
-    alignItems: 'center',
+  ghostText: {fontFamily: font.bodyBold, fontSize: 13, lineHeight: 15.6, color: color.muted},
+  auto: {
+    marginTop: 16,
+    marginHorizontal: 20,
     borderRadius: 22,
-    height: 44,
-    justifyContent: 'center',
-    width: 44,
-  },
-  suggestionName: {
-    fontFamily: font.family,
-    fontSize: fontSizes.md,
-    fontWeight: fontWeights.semibold,
-    marginTop: spacing.sm,
-  },
-  suggestionBlurb: {
-    fontFamily: font.family,
-    fontSize: fontSizes.sm,
-    marginTop: spacing.xs,
-  },
-  suggestionAdd: {
-    alignItems: 'center',
+    backgroundColor: color.ink,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
     flexDirection: 'row',
-    gap: spacing.xs,
-    marginTop: spacing.sm,
-  },
-  suggestionAddText: {
-    fontFamily: font.family,
-    fontSize: fontSizes.sm,
-    fontWeight: fontWeights.semibold,
-  },
-  nudge: {
     alignItems: 'center',
-    borderRadius: borderRadius.md,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginTop: spacing.lg,
-    padding: spacing.lg,
+    gap: 12,
   },
-  nudgeText: {
-    flex: 1,
-    fontFamily: font.family,
-    fontSize: fontSizes.md,
-    fontWeight: fontWeights.medium,
-  },
-  actions: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  action: {
-    alignItems: 'center',
-    borderRadius: borderRadius.md,
-    flex: 1,
-    paddingVertical: spacing.md,
-  },
-  actionContent: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.xs,
-  },
-  actionText: {
-    color: '#FFFFFF',
-    fontFamily: font.family,
-    fontSize: fontSizes.md,
-    fontWeight: fontWeights.semibold,
-  },
-  actionTextDark: {
-    fontFamily: font.family,
-    fontSize: fontSizes.md,
-    fontWeight: fontWeights.semibold,
-  },
-  fabZone: {
-    alignItems: 'flex-end',
-    bottom: 104,
-    gap: spacing.sm,
-    position: 'absolute',
-    right: spacing.lg,
-  },
-  fabItem: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  fabLabel: {
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    borderRadius: borderRadius.pill,
-    color: '#FFFFFF',
-    fontFamily: font.family,
-    fontSize: fontSizes.sm,
-    fontWeight: fontWeights.medium,
-    overflow: 'hidden',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-  },
-  fabMini: {
-    alignItems: 'center',
-    borderRadius: 28,
-    borderWidth: 1,
-    height: 56,
-    justifyContent: 'center',
-    width: 56,
-  },
-  fabMain: {
-    alignItems: 'center',
-    borderRadius: 32,
-    height: 64,
-    justifyContent: 'center',
-    width: 64,
+  autoText: {flex: 1},
+  autoLine: {fontFamily: font.bodySemi, fontSize: 14, lineHeight: 18.2, color: color.cream, marginTop: 4},
+  recent: {marginHorizontal: 20, backgroundColor: color.paper, borderRadius: 22, paddingVertical: 4, paddingHorizontal: 14},
+  empty: {fontFamily: font.bodyMedium, fontSize: 13, lineHeight: 19.5, color: color.muted, paddingVertical: 11},
+  testnet: {
+    fontFamily: font.bodyMedium,
+    fontSize: 12,
+    lineHeight: 16.8,
+    color: color.muted,
+    textAlign: 'center',
+    marginTop: 16,
+    marginHorizontal: 20,
   },
 });

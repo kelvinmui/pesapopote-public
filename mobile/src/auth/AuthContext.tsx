@@ -1,6 +1,7 @@
 import React, {createContext, useCallback, useContext, useEffect, useState} from 'react';
 
 import {api, clearToken, loadToken, saveToken, type Profile} from '../api/client';
+import {devShot} from '../dev/shot';
 
 type AuthState =
   | {status: 'loading'}
@@ -25,6 +26,9 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
   useEffect(() => {
     let cancelled = false;
     async function restore() {
+      if (devShot && 'token' in devShot) {
+        await (devShot.token ? saveToken(devShot.token) : clearToken());
+      }
       const token = await loadToken();
       if (!token) {
         if (!cancelled) {

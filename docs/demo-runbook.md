@@ -11,26 +11,32 @@
 pnpm api:start
 # Metro (mobile dev server)
 cd mobile && npx react-native start --port 8081
-# App
+# App (also from mobile/)
 npx react-native run-ios
 ```
 
 ## 2. The 8-minute demo journey
 
+Balances below are the ones right after a fresh seed. Seeding deletes Mary's
+earlier Pots, rules, Activity and transaction rows.
+
 1. **Sign in** as `+254712345678` / `123456` → dashboard shows
-   "Good morning/afternoon, Mary", TOTAL SAVINGS **KES 126,500**.
+   a Swahili greeting ("Habari za …"), "Mary", TOTAL SAVINGS **KES 126,500**.
 2. **Emergency Fund** (Flexible, KES 32,000) → Add Money KES 5,000 →
    balance updates after Testnet confirmation (~5–15 s).
 3. **Laptop** (Target, KES 47,500 / 150,000, 32%) → progress bar, remaining
    KES 102,500.
-4. **School Fees** (Locked 🔒 until 5 January 2027) → Withdraw is disabled
-   with "Available 5 Jan". Attempt via API → `423` with the lock message,
+4. **School Fees** (Locked 🔒 until 5 January 2027) → the Pot page
+   shows "Opens 5 Jan". Home → Out → School Fees attempts KES 1 → `423` with the lock message,
    audited as `WITHDRAWAL_BLOCKED` (no funds move, even bypassing the app).
-5. **Savings Rules** → "Save 10% of deposits → Emergency Fund", Active.
+   Then bypass the API too: `pnpm prove:lock` → the contract itself rejects
+   with `Error(Contract, #13) = PotLocked` (simulation only, nothing submitted).
+5. **Autopilot** → "Save 10% of every deposit", into Emergency Fund, On.
    Add KES 20,000 to Laptop → KES 18,000 stays, KES 2,000 auto-allocated
    (one atomic on-chain split; direct contract calls cannot skip it).
-6. **Activity** → chronological feed; open any entry → Transaction Details
-   shows Stellar Testnet, status, real transaction hash, timestamp.
+6. **Activity** → chronological feed; open any entry → Receipt →
+   Verified on Stellar shows Stellar Testnet, the transaction hash, contract
+   and a "View on Stellar Expert" link.
 7. **Profile** → name, phone, testnet notice, sign out.
 
 ## 3. Seeded evidence (2026-09-12, ledgers 4644614–4644620)
@@ -48,9 +54,10 @@ npx react-native run-ios
 Contracts: engine `CBVUQ7CDI32FRXUN3A54LN4SPZG7WPC5GGXCFS26T4J3SHU33JHDE4HU`,
 KESD SAC `CCEZBBZSNBGSS6JR2XQ7LSOLRSKPFDZM3FI5YOVRFUFQXEFL2BDMNJRZ`
 (see `docs/testnet-operations.md`). Verify any hash at
-`stellar.expert/explorer/testnet`.
+`stellar.expert/explorer/testnet`. The reviewer-facing evidence table
+(including a withdrawal and an automatic allocation) is in the README.
 
-## 4. Acceptance mapping (all executed live in CI suite `server/src/app.test.ts`)
+## 4. Acceptance mapping (live suite `server/src/app.test.ts`, run by hand; there is no CI)
 
 - §53 Flexible: create → +10,000 → −2,000 → 8,000 (real chain).
 - §54 Target: 30,000 / 150,000 → 20%.

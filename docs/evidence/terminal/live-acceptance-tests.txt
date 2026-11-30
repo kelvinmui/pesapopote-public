@@ -1,0 +1,18 @@
+
+ RUN  v4.1.10 .
+
+ ✓ server/src/app.test.ts > auth > rejects a wrong OTP code 41ms
+ ✓ server/src/app.test.ts > auth > returns the profile for a signed-in user 16497ms
+ ✓ server/src/app.test.ts > auth > rejects unauthenticated pot reads 2ms
+ ✓ server/src/app.test.ts > flexible pot acceptance (spec §53) > creates, funds KES 10,000, withdraws KES 2,000, leaves KES 8,000 35226ms
+ ✓ server/src/app.test.ts > target pot acceptance (spec §54) > shows KES 30,000 / KES 150,000 at 20% 31526ms
+ ✓ server/src/app.test.ts > locked pot acceptance (spec §55) > funds, rejects early withdrawal server-side, and audits the attempt 23993ms
+ ✓ server/src/app.test.ts > programmable savings acceptance (spec §56) > allocates 10% of KES 20,000 (KES 2,000) to the Emergency Fund 34274ms
+ ✓ server/src/app.test.ts > payday deposit on Testnet > moves the amount once through the real deposit path and reports it in insights 35663ms
+ ✓ server/src/app.test.ts > authorization > does not let another user read or fund a pot 36224ms
+
+ Test Files  1 passed (1)
+      Tests  9 passed (9)
+   Start at  02:09:30
+   Duration  217.10s (transform 427ms, setup 0ms, import 2.92s, tests 213.46s, environment 0ms)
+

@@ -18,6 +18,7 @@
     "api:seed": "tsx server/src/seed-demo.ts",
     "reconcile": "tsx scripts/reconcile.ts",
     "smoke:contract": "tsx scripts/smoke-contract.ts",
+    "prove:lock": "tsx scripts/prove-lock.ts",
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check",
     "stellar:check": "tsx scripts/check-stellar-testnet.ts",

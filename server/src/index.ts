@@ -1,4 +1,5 @@
 import { buildApp } from "./app";
+import { startPaydayScheduler } from "./payday";
 
 try {
   process.loadEnvFile(".env.local");
@@ -23,6 +24,7 @@ const app = buildApp();
 try {
   const address = await app.listen({ port, host: "0.0.0.0" });
   process.stdout.write(`pesapopote-api listening on ${address}\n`);
+  startPaydayScheduler();
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
   process.stderr.write(`pesapopote-api failed to start: ${message}\n`);

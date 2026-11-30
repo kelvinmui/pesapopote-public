@@ -1,0 +1,11 @@
+$ pnpm test   (30 Nov 2026 00:53 EAT)
+$ vitest run
+
+ RUN  v4.1.10 .
+
+
+ Test Files  8 passed | 4 skipped (12)
+      Tests  41 passed | 20 skipped (61)
+   Start at  00:53:56
+   Duration  15.66s (transform 2.95s, setup 0ms, import 54.83s, tests 741ms, environment 8ms)
+

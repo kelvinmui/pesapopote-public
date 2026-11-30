@@ -1,25 +1,15 @@
 import React, {useCallback, useState} from 'react';
-import {
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useColorScheme,
-  View,
-} from 'react-native';
-import {useFocusEffect, useNavigation} from '@react-navigation/native';
-import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
-import {BellOff} from 'lucide-react-native';
+import {Pressable, RefreshControl, ScrollView, StyleSheet, View} from 'react-native';
+import {useFocusEffect} from '@react-navigation/native';
+import type {NativeStackScreenProps} from '@react-navigation/native-stack';
 
 import {api, ApiError, type Activity} from '../api/client';
-import {activityTitle, formatDateTime} from '../api/format';
 import {useAuth} from '../auth/AuthContext';
-import {Heading, Notice, Screen, Subtext} from '../components/ui';
-import {getPref, setPref, lastSeenKey} from '../storage/prefs';
-import {ActivityIcon} from './Activity';
+import {CircleButton, T, Tile, useBottomPad, useTopPad} from '../components/kit';
+import {activityVisual, kes} from '../data/visual';
 import type {RootStackParamList} from '../navigation/types';
-import {lightPalette, darkPalette, fontSizes, font, fontWeights, borderRadius, spacing} from '../theme';
+import {getPref, lastSeenKey, setPref} from '../storage/prefs';
+import {color, font} from '../theme';
 
 /** Activity types worth surfacing as notifications. */
 export const NOTIFIABLE_TYPES = [
@@ -28,6 +18,7 @@ export const NOTIFIABLE_TYPES = [
   'POT_UNLOCKED',
   'RULE_CREATED',
   'RULE_DISABLED',
+  'PAYDAY_DEPOSIT',
 ];
 
 export function isNotifiable(type: string): boolean {
@@ -50,11 +41,32 @@ export function unreadIds(items: Activity[], lastSeen: string | null): Set<strin
   );
 }
 
-export function NotificationsScreen() {
-  const palette = useColorScheme() === 'dark' ? darkPalette : lightPalette;
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+function copy(a: Activity): {title: string; sub: string} {
+  const pot = a.potName ?? 'Your pot';
+  const amount = `KES ${kes(a.amountMinor)}`;
+  switch (a.type) {
+    case 'AUTO_ALLOCATION':
+      return {title: `Autopilot saved ${amount}`, sub: `Went to ${pot}.`};
+    case 'PAYDAY_DEPOSIT':
+      return {title: `Payday deposit of ${amount}`, sub: `Moved into ${pot}.`};
+    case 'WITHDRAWAL_BLOCKED':
+      return {title: `${pot} stayed locked`, sub: 'An early withdrawal was stopped.'};
+    case 'POT_UNLOCKED':
+      return {title: `${pot} is unlocked`, sub: 'You can withdraw from it now.'};
+    case 'RULE_CREATED':
+      return {title: 'Autopilot rule switched on', sub: `Saving into ${pot}.`};
+    case 'RULE_DISABLED':
+      return {title: 'Autopilot rule paused', sub: `Saving into ${pot} is on hold.`};
+    default:
+      return {title: activityVisual(a).title, sub: pot};
+  }
+}
+
+export function NotificationsScreen({navigation}: NativeStackScreenProps<RootStackParamList, 'Notifications'>) {
   const {state} = useAuth();
-  const [items, setItems] = useState<Activity[]>([]);
+  const top = useTopPad();
+  const bottom = useBottomPad();
+  const [items, setItems] = useState<Activity[] | null>(null);
   const [unread, setUnread] = useState<Set<string>>(new Set());
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,16 +80,12 @@ export function NotificationsScreen() {
       setError(null);
       try {
         const result = await api.activity(state.token);
-        const userId = state.profile.id;
         const notifiable = result.activities.filter(entry => isNotifiable(entry.type));
         setItems(notifiable);
         if (markRead) {
-          const now = new Date().toISOString();
-          await setPref(lastSeenKey(userId), now);
-          setUnread(new Set());
-        } else {
-          const seen = await getPref(lastSeenKey(userId));
-          setUnread(unreadIds(notifiable, seen));
+          const key = lastSeenKey(state.profile.id);
+          setUnread(unreadIds(notifiable, await getPref(key)));
+          await setPref(key, new Date().toISOString());
         }
       } catch (err) {
         setError(err instanceof ApiError ? err.message : 'Could not load notifications.');
@@ -90,89 +98,71 @@ export function NotificationsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      // Visiting the inbox marks everything seen.
       void load(true);
     }, [load]),
   );
 
   return (
-    <Screen palette={palette}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(false)} />}>
-        <Heading palette={palette} text="Notifications" fontSize={fontSizes.lg} fontWeight={fontWeights.medium} />
-        {error ? <Notice palette={palette} tone="error" text={error} /> : null}
-        {items.length === 0 && !refreshing ? (
-          <View style={styles.empty}>
-            <BellOff color={palette.textTertiary} size={28} />
-            <Subtext palette={palette} text="You're all caught up. Automatic savings, rule changes, and unlocks will appear here." align="center" />
-          </View>
-        ) : null}
-        {items.map(entry => (
-          <TouchableOpacity
-            key={entry.id}
-            style={[
-              styles.row,
-              {backgroundColor: palette.surfaceRaised, borderColor: palette.borderDefault},
-            ]}
-            onPress={() => navigation.navigate('ActivityDetail', {activityId: entry.id})}>
-            <View style={styles.rowContent}>
-              <ActivityIcon palette={palette} type={entry.type} />
-              <View style={styles.rowText}>
-                <Text style={[styles.rowTitle, {color: palette.textPrimary}]}>
-                  {activityTitle(entry.type, entry.amountMinor, entry.potName)}
-                </Text>
-                <Text style={[styles.rowMeta, {color: palette.textSecondary}]}>
-                  {formatDateTime(entry.occurredAt)}
-                </Text>
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={{paddingTop: top + 4, paddingBottom: bottom, paddingHorizontal: 20}}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(false)} tintColor={color.ink} />}>
+      <CircleButton kind="back" onPress={() => navigation.goBack()} style={styles.back} />
+      <T style={styles.title}>Notifications</T>
+      {error ? <T style={[styles.empty, styles.error]}>{error}</T> : null}
+      {items?.length === 0 ? (
+        <T style={styles.empty}>
+          You're all caught up. Automatic savings, rule changes and unlocks will appear here.
+        </T>
+      ) : null}
+      <View style={styles.list}>
+        {items?.map(a => {
+          const v = activityVisual(a);
+          const {title, sub} = copy(a);
+          const dot = unread.has(a.id);
+          return (
+            <Pressable
+              key={a.id}
+              accessibilityRole="button"
+              accessibilityLabel={`${dot ? 'Unread. ' : ''}${title}. ${sub}`}
+              onPress={() => navigation.navigate('Receipt', {activityId: a.id})}
+              style={styles.card}>
+              <Tile icon={v.icon} bg={v.bg} fg={v.fg} />
+              <View style={styles.cardText}>
+                <View style={styles.cardHead}>
+                  <T style={styles.cardTitle}>{title}</T>
+                  {dot ? <View style={styles.dot} /> : null}
+                </View>
+                <T style={styles.cardSub}>{sub}</T>
+                <T style={styles.cardTime}>{v.when.full}</T>
               </View>
-              {unread.has(entry.id) ? (
-                <View style={[styles.dot, {backgroundColor: palette.accent}]} />
-              ) : null}
-            </View>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-    </Screen>
+            </Pressable>
+          );
+        })}
+      </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {
-    paddingBottom: spacing.xxl,
-  },
+  screen: {flex: 1, backgroundColor: color.cream},
+  back: {alignSelf: 'flex-start'},
+  title: {fontFamily: font.display, fontSize: 30, lineHeight: 31.5, letterSpacing: -0.6, marginTop: 22},
   empty: {
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.xxl,
+    paddingVertical: 40,
+    textAlign: 'center',
+    fontFamily: font.bodyMedium,
+    fontSize: 14,
+    lineHeight: 21,
+    color: color.muted,
   },
-  row: {
-    borderRadius: borderRadius.md,
-    borderWidth: 1,
-    marginTop: spacing.sm,
-    padding: spacing.lg,
-  },
-  rowContent: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  rowText: {
-    flex: 1,
-  },
-  rowTitle: {
-    fontFamily: font.family,
-    fontSize: fontSizes.md,
-    fontWeight: fontWeights.medium,
-  },
-  rowMeta: {
-    fontFamily: font.family,
-    fontSize: fontSizes.xs,
-    marginTop: spacing.xs,
-  },
-  dot: {
-    borderRadius: 5,
-    height: 10,
-    width: 10,
-  },
+  error: {color: color.udongo, paddingVertical: 16},
+  list: {gap: 8, marginTop: 18},
+  card: {flexDirection: 'row', gap: 12, backgroundColor: color.paper, borderRadius: 20, padding: 14},
+  cardText: {flex: 1},
+  cardHead: {flexDirection: 'row', justifyContent: 'space-between', gap: 8},
+  cardTitle: {flexShrink: 1, fontFamily: font.bodyBold, fontSize: 14, lineHeight: 17.5},
+  dot: {width: 9, height: 9, borderRadius: 4.5, backgroundColor: color.udongo, marginTop: 4},
+  cardSub: {fontFamily: font.bodyMedium, fontSize: 12.5, lineHeight: 18.125, color: color.body2, marginTop: 3},
+  cardTime: {fontFamily: font.bodyMedium, fontSize: 11.5, lineHeight: 14, color: color.muted, marginTop: 8},
 });

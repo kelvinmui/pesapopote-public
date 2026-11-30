@@ -1,33 +1,56 @@
 import React, {useCallback, useState} from 'react';
-import {
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useColorScheme,
-  View,
-} from 'react-native';
-import {useFocusEffect, useNavigation} from '@react-navigation/native';
+import {Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, View} from 'react-native';
+import {useFocusEffect, useIsFocused, useNavigation} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
-import {ArrowUpFromLine, Lock, LockOpen, Plus} from 'lucide-react-native';
 
-import {api, ApiError, type Activity, type Pot} from '../api/client';
-import {activityTitle, formatDateTime, formatMinorUnits, formatUnlockDate} from '../api/format';
+import {api, ApiError, type Activity, type Pot, type SavingsRule} from '../api/client';
 import {useAuth} from '../auth/AuthContext';
-import {Heading, Notice, Screen, Subtext} from '../components/ui';
-import {ActivityIcon} from './Activity';
-import {typeLabel} from '../components/PotCard';
+import {
+  ActivityRow,
+  Amount,
+  ArchTile,
+  CircleButton,
+  Eyebrow,
+  T,
+  Tile,
+  Toggle,
+  useBottomPad,
+  useToast,
+  useTopPad,
+} from '../components/kit';
+import {activityVisual, activityWhen, kes, potVisual, ruleVisual, shortDate} from '../data/visual';
+import {Icon} from '../Icon';
 import type {RootStackParamList} from '../navigation/types';
-import {lightPalette, darkPalette, fontSizes, font, fontWeights, borderRadius, spacing, grid} from '../theme';
+import {color, font} from '../theme';
+
+const GLASS = 'rgba(255,253,249,0.2)';
+const DAY_MS = 86_400_000;
+
+function Stat({label, value, suffix}: {label: string; value: string; suffix?: string}) {
+  return (
+    <View style={[styles.cream, styles.stat]}>
+      <Eyebrow size={10} tracking={0.14}>
+        {label}
+      </Eyebrow>
+      <T style={styles.statValue}>
+        {value}
+        {suffix ? <T style={styles.statSuffix}>{suffix}</T> : null}
+      </T>
+    </View>
+  );
+}
 
 export function PotDetailScreen({route}: {route: {params: {potId: string}}}) {
-  const palette = useColorScheme() === 'dark' ? darkPalette : lightPalette;
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const {state} = useAuth();
+  const toast = useToast();
+  const focused = useIsFocused();
+  const top = useTopPad();
+  const bottom = useBottomPad();
   const {potId} = route.params;
   const [pot, setPot] = useState<Pot | null>(null);
   const [recent, setRecent] = useState<Activity[]>([]);
+  const [rules, setRules] = useState<SavingsRule[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,9 +61,10 @@ export function PotDetailScreen({route}: {route: {params: {potId: string}}}) {
     setRefreshing(true);
     setError(null);
     try {
-      const result = await api.potDetail(state.token, potId);
+      const [result, ruleResult] = await Promise.all([api.potDetail(state.token, potId), api.rules(state.token)]);
       setPot(result.pot);
       setRecent(result.recentActivity);
+      setRules(ruleResult.rules.filter(r => r.destinationPotId === potId));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not load this pot.');
     } finally {
@@ -54,246 +78,286 @@ export function PotDetailScreen({route}: {route: {params: {potId: string}}}) {
     }, [load]),
   );
 
+  async function onToggle(rule: SavingsRule) {
+    if (state.status !== 'signed-in') {
+      return;
+    }
+    try {
+      await api.toggleRule(state.token, rule.id, !rule.active);
+      toast(rule.active ? 'Rule paused.' : 'Rule back on.');
+      await load();
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : 'Could not update the rule.');
+    }
+  }
+
   if (!pot) {
     return (
-      <Screen palette={palette}>
-        <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} />}>
-          {error ? <Notice palette={palette} tone="error" text={error} /> : null}
-        </ScrollView>
-      </Screen>
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={{paddingTop: top + 4, paddingHorizontal: 16}}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={color.muted} />}>
+        <CircleButton kind="back" bg={color.cream} onPress={navigation.goBack} />
+        {error ? <T style={styles.error}>{error}</T> : null}
+      </ScrollView>
     );
   }
 
-  const withdrawDisabled = pot.locked;
+  const v = potVisual(pot);
+  const ring = {borderColor: v.fg === color.ink ? 'rgba(29,26,22,0.14)' : GLASS};
+  const isLockedType = pot.type === 'LOCKED';
+  const unlock = pot.unlockAt ? shortDate(pot.unlockAt) : '';
+  const unlockShort = pot.unlockAt ? shortDate(pot.unlockAt, false) : '';
+  const now = Date.now();
+  const created = Date.parse(pot.createdAt);
+  const unlockMs = pot.unlockAt ? Date.parse(pot.unlockAt) : now;
+  const days = Math.max(0, Math.ceil((unlockMs - now) / DAY_MS));
+  const elapsed = unlockMs > created ? Math.min(1, Math.max(0, (now - created) / (unlockMs - created))) : 1;
+  const autoSaved = recent
+    .filter(a => a.type === 'AUTO_ALLOCATION' && a.amountMinor !== null)
+    .reduce((sum, a) => sum + BigInt(a.amountMinor!), 0n);
 
   return (
-    <Screen palette={palette}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} />}>
-        <Text style={[styles.kicker, {color: palette.textSecondary}]}>{typeLabel(pot.type).toUpperCase()} POT</Text>
-        <Heading palette={palette} text={pot.name} fontSize={fontSizes.lg} fontWeight={fontWeights.medium} />
-        <Text style={[styles.balance, {color: palette.textPrimary}]}>{formatMinorUnits(pot.balanceMinor)}</Text>
+    <ScrollView
+      style={styles.screen}
+      contentContainerStyle={{paddingBottom: bottom}}
+      showsVerticalScrollIndicator={false}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={v.fg} />}>
+      {focused ? <StatusBar barStyle={v.fg === color.paper ? 'light-content' : 'dark-content'} /> : null}
+      <View style={[styles.overscroll, {backgroundColor: v.bg}]} />
+      <View style={[styles.header, {backgroundColor: v.bg, paddingTop: top}]}>
+        <View style={[styles.ring, styles.ringOuter, ring, {top: top + 18}]} />
+        <View style={[styles.ring, styles.ringInner, ring, {top: top + 58}]} />
+        <View style={styles.headerButtons}>
+          <CircleButton kind="back" bg={GLASS} fg={v.fg} onPress={navigation.goBack} />
+          <CircleButton kind="edit" bg={GLASS} fg={v.fg} onPress={() => toast('Rename, recolour or close this pot.')} />
+        </View>
+        <View style={styles.headerBody}>
+          <View style={styles.headerTop}>
+            <ArchTile icon={v.icon} bg={color.cream} fg={v.ink} width={50} height={56} />
+            {pot.locked ? (
+              <View style={[styles.stamp, {borderColor: v.fg}]}>
+                <T style={[styles.stampTitle, {color: v.fg}]}>IMEFUNGWA</T>
+                <T style={[styles.stampSub, {color: v.fg}]}>LOCKED · {unlock.toUpperCase()}</T>
+              </View>
+            ) : (
+              <View style={[styles.typePill, {borderColor: v.fg}]}>
+                <T style={[styles.typePillText, {color: v.fg}]}>{v.typeCaps} POT</T>
+              </View>
+            )}
+          </View>
+          <T style={[styles.name, {color: v.fg}]}>{pot.name}</T>
+          <Amount
+            value={v.bal}
+            size={58}
+            prefixColor={v.fg}
+            prefixOpacity={0.85}
+            textColor={v.fg}
+            style={styles.balance}
+          />
+        </View>
+      </View>
 
-        {pot.type === 'TARGET' && pot.targetAmountMinor ? (
-          <View style={[styles.panel, {backgroundColor: palette.surfaceRaised, borderColor: palette.borderDefault}]}>
-            <Text style={[styles.panelText, {color: palette.textSecondary}]}>
-              of {formatMinorUnits(pot.targetAmountMinor)} · {pot.progress ?? 0}% saved
-            </Text>
-            <View style={[styles.track, {backgroundColor: palette.borderDefault}]}>
-              <View
-                style={[
-                  styles.fill,
-                  {backgroundColor: palette.accent, width: `${Math.min(pot.progress ?? 0, 100)}%`},
-                ]}
+      <View style={styles.sheet}>
+        {error ? <T style={[styles.error, styles.errorInSheet]}>{error}</T> : null}
+
+        {isLockedType ? (
+          <>
+            <View style={styles.headline}>
+              <T style={styles.h1}>
+                {pot.locked ? `${days} ${days === 1 ? 'day' : 'days'}` : 'Open'}
+                <T style={[styles.h1, {color: color.udongo}]}>{pot.locked ? ' to go' : ' now'}</T>
+              </T>
+              <T style={styles.aside}>
+                {pot.locked ? 'opens' : 'opened'} {unlock}
+              </T>
+            </View>
+            <View style={styles.ticks}>
+              {Array.from({length: 30}, (_, i) => (
+                <View
+                  key={i}
+                  style={[styles.tick, {backgroundColor: i < Math.round(elapsed * 30) ? color.udongo : color.line}]}
+                />
+              ))}
+            </View>
+            <View style={styles.tickLabels}>
+              <T style={styles.tickLabel}>
+                Sealed {activityWhen(pot.createdAt).group === 'Today' ? 'today' : shortDate(pot.createdAt, false)}
+              </T>
+              <T style={styles.tickLabel}>
+                {pot.targetAmountMinor ? `Goal ${kes(pot.targetAmountMinor)} · ${v.prog}% there` : 'No goal set'}
+              </T>
+            </View>
+            <View style={[styles.cream, styles.trust]}>
+              <Icon name="shield" size={22} color={color.mwitu} />
+              <T style={styles.trustText}>Locked by contract. Not even we can open it early.</T>
+            </View>
+          </>
+        ) : pot.type === 'TARGET' ? (
+          <>
+            <View style={styles.headline}>
+              <T style={styles.h1}>
+                {v.prog}%<T style={[styles.h1, {color: color.udongo}]}> there</T>
+              </T>
+              <T style={styles.aside}>goal KES {kes(pot.targetAmountMinor)}</T>
+            </View>
+            <View style={styles.bar}>
+              <View style={[styles.barFill, {width: `${v.prog}%`, backgroundColor: v.bar}]} />
+            </View>
+            <View style={[styles.stats, {marginTop: 14}]}>
+              <Stat label="REMAINING" value={kes(pot.remainingMinor)} />
+              <Stat
+                label={pot.targetDate ? `BY ${shortDate(pot.targetDate).toUpperCase()}` : 'WEEKLY PACE'}
+                value={pot.pacing ? kes((((BigInt(pot.pacing.weeklyMinor) + 9999n) / 10000n) * 10000n).toString()) : '—'}
+                suffix={pot.pacing ? '/wk' : undefined}
               />
             </View>
-            {pot.remainingMinor ? (
-              <Text style={[styles.panelText, {color: palette.textSecondary}]}>
-                Remaining: {formatMinorUnits(pot.remainingMinor)}
-              </Text>
-            ) : null}
-            {pot.pacing ? (
-              <Text style={[styles.panelText, {color: palette.accent}]}>
-                {formatMinorUnits(pot.pacing.weeklyMinor)}/week to reach your goal
-              </Text>
-            ) : null}
-            {pot.goalReached ? (
-              <Text style={[styles.panelText, {color: palette.accent}]}>Goal reached 🎉</Text>
-            ) : null}
-          </View>
-        ) : null}
-
-        {pot.type === 'LOCKED' && pot.unlockAt ? (
-          <View style={[styles.panel, {backgroundColor: palette.surfaceRaised, borderColor: palette.borderDefault}]}>
-            <View style={styles.panelRow}>
-              {pot.locked ? (
-                <Lock color={palette.textSecondary} size={16} />
-              ) : (
-                <LockOpen color={palette.accent} size={16} />
-              )}
-              <Text style={[styles.lockText, {color: palette.textSecondary}]}>
-                {pot.locked ? ` Locked until ${formatUnlockDate(pot.unlockAt)}` : 'Unlocked — withdrawals open'}
-              </Text>
+            <T style={styles.note}>Withdrawing is allowed, but it moves you further from your goal.</T>
+          </>
+        ) : (
+          <>
+            <View style={styles.stats}>
+              <Stat label="ACCESS" value="Any time" />
+              <Stat label="AUTO-SAVED · RECENT" value={`KES ${kes(autoSaved.toString())}`} />
             </View>
-          </View>
-        ) : null}
+            <T style={styles.note}>Your safety net. Add and withdraw whenever you need to.</T>
+          </>
+        )}
 
         <View style={styles.actions}>
-          <TouchableOpacity
-            style={[styles.action, {backgroundColor: palette.accent}]}
-            onPress={() => navigation.navigate('AddMoney', {potId: pot.id, potName: pot.name})}
+          <Pressable
+            onPress={() => navigation.navigate('Money', {mode: 'add', destId: pot.id})}
             accessibilityRole="button"
-            accessibilityLabel="Add Money">
-            <View style={styles.actionContent}>
-              <Plus color="#FFFFFF" size={17} strokeWidth={2.5} />
-              <Text style={styles.actionText}>Add Money</Text>
-            </View>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[
-              styles.action,
-              {
-                backgroundColor: withdrawDisabled ? palette.borderDefault : palette.surfaceRaised,
-                borderColor: palette.borderDefault,
-                borderWidth: withdrawDisabled ? 0 : 1,
-              },
-            ]}
-            onPress={() =>
-              withdrawDisabled
-                ? undefined
-                : navigation.navigate('Withdraw', {
-                    potId: pot.id,
-                    potName: pot.name,
-                    balanceMinor: pot.balanceMinor,
-                  })
-            }
-            disabled={withdrawDisabled}
-            accessibilityRole="button"
-            accessibilityLabel={withdrawDisabled ? 'Withdraw unavailable while locked' : 'Withdraw'}>
-            <View style={styles.actionContent}>
-              <ArrowUpFromLine
-                color={withdrawDisabled ? palette.textSecondary : palette.textPrimary}
-                size={17}
-                strokeWidth={2.5}
-              />
-              <Text style={[styles.actionTextDark, {color: withdrawDisabled ? palette.textSecondary : palette.textPrimary}]}>
-                {withdrawDisabled && pot.unlockAt
-                  ? `Available ${new Date(pot.unlockAt).toLocaleDateString('en-KE', {day: 'numeric', month: 'short', timeZone: 'Africa/Nairobi'})}`
-                  : 'Withdraw'}
-              </Text>
-            </View>
-          </TouchableOpacity>
+            accessibilityLabel="Add money"
+            style={[styles.action, styles.actionAdd]}>
+            <Icon name="add" size={17} color={color.cream} strokeWidth={2.6} />
+            <T style={[styles.actionText, {color: color.cream}]}>Add money</T>
+          </Pressable>
+          {pot.locked ? (
+            <Pressable
+              onPress={() => toast(`Your ${pot.name} Pot is locked until ${unlock}.`)}
+              accessibilityRole="button"
+              accessibilityLabel={`Withdraw unavailable. Opens ${unlockShort}`}
+              style={[styles.action, styles.actionLocked]}>
+              <Icon name="lock" size={16} color={color.muted} />
+              <T style={[styles.actionText, {color: color.muted}]}>Opens {unlockShort}</T>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => navigation.navigate('Withdraw', {sourceId: pot.id})}
+              accessibilityRole="button"
+              accessibilityLabel="Withdraw"
+              style={[styles.action, styles.actionOut]}>
+              <Icon name="withdraw" size={16} color={color.ink} />
+              <T style={styles.actionText}>Withdraw</T>
+            </Pressable>
+          )}
         </View>
 
-        <Text style={[styles.section, {color: palette.textSecondary}]}>RECENT ACTIVITY</Text>
-        {recent.length === 0 ? (
-          <Subtext palette={palette} text="No activity yet. Add money to get started." />
-        ) : null}
-        {recent.map(entry => (
-          <TouchableOpacity
-            key={entry.id}
-            style={[styles.row, {backgroundColor: palette.surfaceRaised, borderColor: palette.borderDefault}]}
-            onPress={() => navigation.navigate('ActivityDetail', {activityId: entry.id})}>
-            <View style={styles.rowContent}>
-              <ActivityIcon palette={palette} type={entry.type} />
-              <View style={styles.rowText}>
-                <Text style={[styles.rowTitle, {color: palette.textPrimary}]}>
-                  {activityTitle(entry.type, entry.amountMinor, entry.potName)}
-                </Text>
-                <Text style={[styles.rowMeta, {color: palette.textSecondary}]}>
-                  {formatDateTime(entry.occurredAt)}
-                </Text>
+        {rules.length > 0 ? <T style={styles.h3}>Filling this pot</T> : null}
+        {rules.map(r => {
+          const rv = ruleVisual(r);
+          return (
+            <View key={r.id} style={[styles.cream, styles.rule]}>
+              <Tile icon={rv.icon} bg={color.zafarani} fg={color.ink} size={38} />
+              <View style={styles.ruleText}>
+                <T style={styles.ruleTitle}>{rv.title}</T>
+                <T style={styles.ruleState}>{rv.state}</T>
               </View>
+              <Toggle on={r.active} onPress={() => void onToggle(r)} label={rv.title} />
             </View>
-          </TouchableOpacity>
+          );
+        })}
+
+        <T style={styles.h3}>Recent</T>
+        {recent.length === 0 ? <T style={styles.empty}>No activity yet. Add money to get started.</T> : null}
+        {recent.slice(0, 4).map(a => (
+          <View key={a.id} style={styles.rowWrap}>
+            <ActivityRow
+              activity={a}
+              sub={activityVisual(a).when.full}
+              padding={10}
+              onPress={() => navigation.navigate('Receipt', {activityId: a.id})}
+            />
+          </View>
         ))}
-      </ScrollView>
-    </Screen>
+      </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {
-    paddingBottom: spacing.xxl,
-  },
-  kicker: {
-    fontFamily: font.family,
-    fontSize: fontSizes.xs,
-    fontWeight: fontWeights.semibold,
-    letterSpacing: 1.5,
-    textTransform: 'uppercase',
-  },
-  balance: {
-    fontFamily: font.display,
-    fontSize: fontSizes.xxl,
-    fontWeight: fontWeights.semibold,
-    letterSpacing: -0.5,
-    marginTop: spacing.sm,
-  },
-  panel: {
-    borderRadius: borderRadius.md,
-    borderWidth: 1,
-    marginTop: spacing.sm,
-    padding: spacing.lg,
-  },
-  panelText: {
-    fontFamily: font.family,
-    fontSize: fontSizes.md,
-    marginTop: spacing.xs,
-  },
-  panelRow: {
+  screen: {flex: 1, backgroundColor: color.paper},
+  error: {fontFamily: font.bodySemi, fontSize: 13, lineHeight: 18.2, color: color.udongo, marginTop: 16},
+  errorInSheet: {marginTop: 0, marginBottom: 16},
+  overscroll: {position: 'absolute', left: 0, right: 0, top: -600, height: 600},
+  header: {paddingBottom: 52, overflow: 'hidden'},
+  ring: {position: 'absolute', borderWidth: 2, borderBottomWidth: 0},
+  ringOuter: {right: -70, width: 264, height: 364, borderTopLeftRadius: 132, borderTopRightRadius: 132},
+  ringInner: {right: -40, width: 204, height: 324, borderTopLeftRadius: 102, borderTopRightRadius: 102},
+  headerButtons: {flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 4, paddingHorizontal: 16},
+  headerBody: {paddingTop: 18, paddingHorizontal: 22},
+  headerTop: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start'},
+  stamp: {
+    transform: [{rotate: '-8deg'}],
+    borderWidth: 2.5,
+    borderRadius: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
     alignItems: 'center',
-    flexDirection: 'row',
+    marginTop: 4,
   },
-  lockText: {
-    fontFamily: font.family,
-    fontSize: fontSizes.xs,
+  stampTitle: {fontFamily: font.display, fontSize: 18, lineHeight: 18, letterSpacing: 0.72},
+  stampSub: {fontFamily: font.bodyBold, fontSize: 9.5, lineHeight: 9.5, letterSpacing: 1.33, marginTop: 5},
+  typePill: {borderWidth: 2, borderRadius: 999, paddingVertical: 7, paddingHorizontal: 12, marginTop: 8},
+  typePillText: {fontFamily: font.bodyBold, fontSize: 10.5, lineHeight: 10.5, letterSpacing: 1.47},
+  name: {fontFamily: font.display, fontSize: 36, lineHeight: 36, letterSpacing: -0.72, marginTop: 16},
+  balance: {marginTop: 10},
+  sheet: {
+    marginTop: -30,
+    backgroundColor: color.paper,
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
+    paddingTop: 24,
+    paddingHorizontal: 20,
   },
-  track: {
-    borderRadius: borderRadius.sm,
-    height: grid.two,
-    marginTop: grid.two,
-    overflow: 'hidden',
-  },
-  fill: {
-    height: grid.two,
-  },
-  actions: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-  },
+  headline: {flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between'},
+  h1: {fontFamily: font.display, fontSize: 30, lineHeight: 30, letterSpacing: -0.6},
+  aside: {fontFamily: font.bodySemi, fontSize: 12, lineHeight: 12, color: color.muted},
+  ticks: {flexDirection: 'row', gap: 3, marginTop: 14},
+  tick: {flex: 1, height: 22, borderRadius: 3},
+  tickLabels: {flexDirection: 'row', justifyContent: 'space-between', marginTop: 8},
+  tickLabel: {fontFamily: font.bodySemi, fontSize: 11.5, lineHeight: 11.5, color: color.muted},
+  cream: {borderRadius: 18, backgroundColor: color.cream, paddingVertical: 12, paddingHorizontal: 14},
+  trust: {marginTop: 16, flexDirection: 'row', gap: 10, alignItems: 'center'},
+  trustText: {flex: 1, fontFamily: font.bodyMedium, fontSize: 13, lineHeight: 18.2},
+  bar: {height: 14, borderRadius: 7, backgroundColor: color.line, marginTop: 14, overflow: 'hidden'},
+  barFill: {height: 14, borderRadius: 7},
+  stats: {flexDirection: 'row', gap: 8},
+  stat: {flex: 1},
+  statValue: {fontFamily: font.display, fontSize: 20, lineHeight: 20, marginTop: 8},
+  statSuffix: {fontFamily: font.bodySemi, fontSize: 12, color: color.muted},
+  note: {fontFamily: font.bodyMedium, fontSize: 12.5, lineHeight: 17.5, color: color.muted, marginTop: 10},
+  actions: {flexDirection: 'row', gap: 8, marginTop: 16},
   action: {
-    alignItems: 'center',
-    borderRadius: borderRadius.md,
     flex: 1,
-    paddingVertical: spacing.sm,
-  },
-  actionContent: {
-    alignItems: 'center',
+    height: 54,
+    borderRadius: 27,
+    borderWidth: 2,
     flexDirection: 'row',
-    gap: spacing.xs,
-  },
-  actionText: {
-    color: '#FFFFFF',
-    fontFamily: font.family,
-    fontSize: fontSizes.md,
-    fontWeight: fontWeights.semibold,
-  },
-  actionTextDark: {
-    fontFamily: font.family,
-    fontSize: fontSizes.md,
-    fontWeight: fontWeights.semibold,
-  },
-  section: {
-    fontFamily: font.family,
-    fontSize: fontSizes.lg,
-    fontWeight: fontWeights.semibold,
-    letterSpacing: 1.5,
-    marginTop: spacing.xl,
-  },
-  row: {
-    borderRadius: borderRadius.md,
-    borderWidth: 1,
-    marginTop: spacing.sm,
-    padding: spacing.lg,
-  },
-  rowContent: {
     alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.sm,
+    justifyContent: 'center',
+    gap: 8,
   },
-  rowText: {
-    flex: 1,
-  },
-  rowTitle: {
-    fontFamily: font.family,
-    fontSize: fontSizes.md,
-    fontWeight: fontWeights.medium,
-  },
-  rowMeta: {
-    fontFamily: font.family,
-    fontSize: fontSizes.xs,
-  },
+  actionAdd: {backgroundColor: color.ink, borderColor: color.ink},
+  actionOut: {backgroundColor: color.paper, borderColor: color.ink},
+  actionLocked: {backgroundColor: color.cream, borderColor: color.cream},
+  actionText: {fontFamily: font.bodyBold, fontSize: 15, lineHeight: 15},
+  h3: {fontFamily: font.display, fontSize: 18, lineHeight: 18, marginTop: 24},
+  rule: {flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10},
+  ruleText: {flex: 1},
+  ruleTitle: {fontFamily: font.bodyBold, fontSize: 14, lineHeight: 16.8},
+  ruleState: {fontFamily: font.bodyMedium, fontSize: 12, lineHeight: 15.6, color: color.muted},
+  empty: {fontFamily: font.bodyMedium, fontSize: 13, lineHeight: 19.5, color: color.muted, marginTop: 10},
+  rowWrap: {paddingTop: 2},
 });

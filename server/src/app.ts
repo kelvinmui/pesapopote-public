@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import cors from "@fastify/cors";
-import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
 
 import { createSession, normalizePhone, readDevOtp, resolveSessionUserId } from "./auth";
-import { messageOf, sendError } from "./errors";
+import { messageOf, sendError, type ErrorCode } from "./errors";
 import {
   calculatePercentageAllocation,
   parseKesToMinorUnits,
@@ -20,7 +20,12 @@ import {
   targetProgressPercent,
   type PotType,
 } from "../../src/domain/pots";
-import { assertValidPercentageBps, describePercentageRule } from "../../src/domain/rules";
+import {
+  assertValidPercentageBps,
+  describePaydayRule,
+  describePercentageRule,
+} from "../../src/domain/rules";
+import { nairobiMonthDay, streakWeeks } from "../../src/domain/schedule";
 import { parseTargetDate, weeklyPace } from "../../src/domain/pacing";
 import { getDatabase } from "../../src/server/db/client";
 import {
@@ -32,7 +37,7 @@ import {
 } from "../../src/server/db/schema";
 import { checkStellarTestnetConnectivity } from "../../src/server/stellar/network";
 import {
-  activityTransactionHash,
+  activityTransaction,
   createOperation,
   markFailed,
   markSubmitted,
@@ -93,6 +98,12 @@ const createPotBody = z.object({
 const moneyBody = z.object({ amount: z.string().trim().min(1).max(32) });
 const createRuleBody = z.object({
   percentageBps: z.number(),
+  destinationPotId: z.string().uuid(),
+});
+const createPaydayRuleBody = z.object({
+  kind: z.literal("PAYDAY"),
+  amount: z.string().trim().min(1).max(32),
+  dayOfMonth: z.number().int().min(1).max(28),
   destinationPotId: z.string().uuid(),
 });
 const toggleRuleBody = z.object({ active: z.boolean() });
@@ -264,6 +275,167 @@ function outcomeToHttp(outcome: ChainOutcome): { status: "failed"; code: "INSUFF
 async function potNameMap(db: Db, userId: string) {
   const rows = await db.select().from(pots).where(eq(pots.userId, userId));
   return new Map(rows.map((row) => [row.id, row.name] as const));
+}
+
+type RuleRow = typeof savingsRules.$inferSelect;
+
+/** DB `type` FIXED is the payday rule; the API calls it `kind: "PAYDAY"`. */
+function serializeRule(row: RuleRow, destinationName: string) {
+  const payday = row.type === "FIXED";
+  return {
+    id: row.id,
+    type: row.type,
+    kind: payday ? ("PAYDAY" as const) : ("PERCENTAGE" as const),
+    percentageBps: row.percentageBps,
+    amountMinor: row.fixedAmountMinor === null ? null : BigInt(row.fixedAmountMinor).toString(),
+    dayOfMonth: row.dayOfMonth,
+    destinationPotId: row.destinationPotId,
+    destinationName,
+    active: row.active,
+    description:
+      payday && row.fixedAmountMinor !== null && row.dayOfMonth !== null
+        ? describePaydayRule(BigInt(row.fixedAmountMinor), row.dayOfMonth, destinationName)
+        : row.percentageBps !== null
+          ? describePercentageRule(row.percentageBps, destinationName)
+          : "Savings rule",
+  };
+}
+
+/**
+ * A payday rule first runs on the next occurrence of its day: when it is
+ * created or switched on after that day this month, this month counts as done.
+ */
+function paydayStartMarker(dayOfMonth: number, previous: string | null, now: Date): string | null {
+  const { month, day } = nairobiMonthDay(now);
+  return day > dayOfMonth ? month : previous;
+}
+
+type RouteResult = { status: number; body: unknown };
+
+function fail(status: number, code: ErrorCode, message: string): RouteResult {
+  return { status, body: { error: { code, message } } };
+}
+
+/**
+ * Move money from the user's wallet into one of their pots. This is the only
+ * deposit path: POST /v1/pots/:id/deposits and the payday scheduler both call
+ * it. 200 = confirmed, 202 = submitted but not yet confirmed (the reconciler
+ * finishes it), anything else = nothing was recorded as moved.
+ */
+export async function depositToPot(
+  db: Db,
+  userId: string,
+  potId: string,
+  amountMinor: bigint,
+  activityType?: "PAYDAY_DEPOSIT",
+): Promise<RouteResult> {
+  const potRows = await db
+    .select()
+    .from(pots)
+    .where(and(eq(pots.id, potId), eq(pots.userId, userId)))
+    .limit(1);
+  const pot = potRows[0];
+  if (!pot || pot.status !== "ACTIVE") {
+    return fail(404, "NOT_FOUND", "That pot was not found.");
+  }
+  const ruleRows = await db
+    .select()
+    .from(savingsRules)
+    .where(and(eq(savingsRules.userId, userId), eq(savingsRules.active, true), eq(savingsRules.type, "PERCENTAGE")))
+    .limit(1);
+  const rule = ruleRows[0];
+  let creditSource = amountMinor;
+  let allocation: { destinationId: string; allocationMinor: bigint } | null = null;
+  if (rule && rule.percentageBps !== null) {
+    if (rule.destinationPotId !== pot.id) {
+      const destRows = await db
+        .select()
+        .from(pots)
+        .where(and(eq(pots.id, rule.destinationPotId), eq(pots.userId, userId)))
+        .limit(1);
+      const dest = destRows[0];
+      if (!dest || dest.status !== "ACTIVE") {
+        return fail(
+          400,
+          "VALIDATION",
+          "The savings-rule destination is no longer available. Update the rule and try again.",
+        );
+      }
+      const split = calculatePercentageAllocation(amountMinor, rule.percentageBps);
+      if (split.allocationMinor > 0n) {
+        creditSource = split.remainderMinor;
+        allocation = { destinationId: dest.id, allocationMinor: split.allocationMinor };
+      }
+    }
+  }
+
+  let ownerKey: string;
+  try {
+    ownerKey = (await loadUserKeypair(userId)).publicKey();
+  } catch (error) {
+    return fail(503, "UNAVAILABLE", messageOf(error, "Demo wallet is not ready."));
+  }
+  const op = await createOperation(db, {
+    userId,
+    potId: pot.id,
+    method: "deposit",
+    payload: {
+      kind: "deposit",
+      amountMinor: amountMinor.toString(),
+      creditSourceMinor: creditSource.toString(),
+      allocationMinor: allocation ? allocation.allocationMinor.toString() : "0",
+      destinationPotId: allocation ? allocation.destinationId : null,
+      ...(activityType ? { activityType } : {}),
+    },
+  });
+  const outcome = await submitChainCall(userId, op.operationId, {
+    method: "deposit",
+    owner: ownerKey,
+    potId: Buffer.from(pot.chainKey),
+    amountMinor,
+  });
+
+  if (outcome.outcome === "SUCCESS") {
+    await markSubmitted(db, op.id, outcome.hash);
+    await db.transaction(async (tx) => {
+      const inner = tx as unknown as Db;
+      await projectConfirmedOperation(inner, { ...op, status: "SUBMITTED", transactionHash: outcome.hash });
+      await markSuccess(inner, op.id, outcome.ledger);
+    });
+    const refreshed = await db.select().from(pots).where(eq(pots.userId, userId));
+    const now = new Date();
+    const updatedSource = refreshed.find((row) => row.id === pot.id);
+    const updatedDest = allocation
+      ? (refreshed.find((row) => row.id === allocation.destinationId) ?? null)
+      : null;
+    return {
+      status: 200,
+      body: {
+        pot: updatedSource ? serializePot(updatedSource, now) : null,
+        destinationPot: updatedDest ? serializePot(updatedDest, now) : null,
+        allocationMinor: allocation ? allocation.allocationMinor.toString() : "0",
+        transactionHash: outcome.hash,
+      },
+    };
+  }
+  if (outcome.outcome === "UNKNOWN") {
+    await markSubmitted(db, op.id, outcome.hash);
+    await markUnknown(db, op.id);
+    return {
+      status: 202,
+      body: {
+        processing: true,
+        message: "Still processing — your balance will update once confirmed. Check Activity shortly.",
+      },
+    };
+  }
+  await markFailed(db, op.id, outcome.errorCode);
+  const mapped = outcomeToHttp(outcome);
+  if (mapped) {
+    const status = mapped.code === "INSUFFICIENT" ? 400 : mapped.code === "LOCKED" ? 423 : 503;
+    return fail(status, mapped.code, mapped.message);
+  }
+  return fail(503, "UNAVAILABLE", `We couldn't add your money (${outcome.errorCode}). No money moved. Please try again.`);
 }
 
 export function buildApp(): FastifyInstance {
@@ -687,7 +859,8 @@ export function buildApp(): FastifyInstance {
     };
   });
 
-  app.post("/v1/pots/:id/deposits", async (request, reply) => {    const userId = userIdFrom(request);
+  app.post("/v1/pots/:id/deposits", async (request, reply) => {
+    const userId = userIdFrom(request);
     if (!userId) {
       return sendError(reply, 401, "UNAUTHORIZED", "Sign in to continue.");
     }
@@ -710,114 +883,11 @@ export function buildApp(): FastifyInstance {
       return sendError(reply, 400, "VALIDATION", messageOf(error, "Invalid amount."));
     }
     const { id } = request.params as { id: string };
-    const db = getDatabase();
-    const potRows = await db
-      .select()
-      .from(pots)
-      .where(and(eq(pots.id, id), eq(pots.userId, userId)))
-      .limit(1);
-    const pot = potRows[0];
-    if (!pot || pot.status !== "ACTIVE") {
-      return sendError(reply, 404, "NOT_FOUND", "That pot was not found.");
+    const result = await depositToPot(getDatabase(), userId, id, amountMinor);
+    if (idempotencyKey && (result.status === 200 || result.status === 202)) {
+      idempotencySave(userId, idempotencyKey, result.status, result.body);
     }
-    const ruleRows = await db
-      .select()
-      .from(savingsRules)
-      .where(and(eq(savingsRules.userId, userId), eq(savingsRules.active, true)))
-      .limit(1);
-    const rule = ruleRows[0];
-    let creditSource = amountMinor;
-    let allocation: { destinationId: string; allocationMinor: bigint } | null = null;
-    if (rule && rule.type === "PERCENTAGE" && rule.percentageBps !== null) {
-      if (rule.destinationPotId !== pot.id) {
-        const destRows = await db
-          .select()
-          .from(pots)
-          .where(and(eq(pots.id, rule.destinationPotId), eq(pots.userId, userId)))
-          .limit(1);
-        const dest = destRows[0];
-        if (!dest || dest.status !== "ACTIVE") {
-          return sendError(
-            reply,
-            400,
-            "VALIDATION",
-            "The savings-rule destination is no longer available. Update the rule and try again.",
-          );
-        }
-        const split = calculatePercentageAllocation(amountMinor, rule.percentageBps);
-        if (split.allocationMinor > 0n) {
-          creditSource = split.remainderMinor;
-          allocation = { destinationId: dest.id, allocationMinor: split.allocationMinor };
-        }
-      }
-    }
-
-    let ownerKey: string;
-    try {
-      ownerKey = (await loadUserKeypair(userId)).publicKey();
-    } catch (error) {
-      return sendError(reply, 503, "UNAVAILABLE", messageOf(error, "Demo wallet is not ready."));
-    }
-    const op = await createOperation(db, {
-      userId,
-      potId: pot.id,
-      method: "deposit",
-      payload: {
-        kind: "deposit",
-        amountMinor: amountMinor.toString(),
-        creditSourceMinor: creditSource.toString(),
-        allocationMinor: allocation ? allocation.allocationMinor.toString() : "0",
-        destinationPotId: allocation ? allocation.destinationId : null,
-      },
-    });
-    const outcome = await submitChainCall(userId, op.operationId, {
-      method: "deposit",
-      owner: ownerKey,
-      potId: Buffer.from(pot.chainKey),
-      amountMinor,
-    });
-
-    if (outcome.outcome === "SUCCESS") {
-      await markSubmitted(db, op.id, outcome.hash);
-      await db.transaction(async (tx) => {
-        const inner = tx as unknown as Db;
-        await projectConfirmedOperation(inner, { ...op, status: "SUBMITTED", transactionHash: outcome.hash });
-        await markSuccess(inner, op.id, outcome.ledger);
-      });
-      const refreshed = await db.select().from(pots).where(eq(pots.userId, userId));
-      const now = new Date();
-      const updatedSource = refreshed.find((row) => row.id === pot.id);
-      const updatedDest = allocation
-        ? (refreshed.find((row) => row.id === allocation.destinationId) ?? null)
-        : null;
-      const body = {
-        pot: updatedSource ? serializePot(updatedSource, now) : null,
-        destinationPot: updatedDest ? serializePot(updatedDest, now) : null,
-        allocationMinor: allocation ? allocation.allocationMinor.toString() : "0",
-        transactionHash: outcome.hash,
-      };
-      if (idempotencyKey) {
-        idempotencySave(userId, idempotencyKey, 200, body);
-      }
-      return body;
-    }
-    if (outcome.outcome === "UNKNOWN") {
-      await markSubmitted(db, op.id, outcome.hash);
-      await markUnknown(db, op.id);
-      const message = "Still processing — your balance will update once confirmed. Check Activity shortly.";
-      const body = { processing: true, message };
-      if (idempotencyKey) {
-        idempotencySave(userId, idempotencyKey, 202, body);
-      }
-      return processingReply(reply, message);
-    }
-    await markFailed(db, op.id, outcome.errorCode);
-    const mapped = outcomeToHttp(outcome);
-    if (mapped) {
-      const status = mapped.code === "INSUFFICIENT" ? 400 : mapped.code === "LOCKED" ? 423 : 503;
-      return sendError(reply, status, mapped.code, mapped.message);
-    }
-    return sendError(reply, 503, "UNAVAILABLE", `We couldn't add your money (${outcome.errorCode}). No money moved. Please try again.`);
+    return reply.status(result.status).send(result.body);
   });
 
   app.post("/v1/pots/:id/withdrawals", async (request, reply) => {
@@ -927,6 +997,19 @@ export function buildApp(): FastifyInstance {
       return processingReply(reply, message);
     }
     await markFailed(db, op.id, outcome.errorCode);
+    // The contract's own lock check refused (ContractError::PotLocked = 13),
+    // e.g. the ledger clock is behind the server's. Audit it like the pre-check.
+    if (pot.type === "LOCKED" && outcome.errorCode === "contract error 13") {
+      await db.insert(activities).values({
+        userId,
+        potId: pot.id,
+        type: "WITHDRAWAL_BLOCKED",
+        amountMinor,
+        status: "COMPLETED",
+        occurredAt: now,
+      });
+      return sendError(reply, 423, "LOCKED", `Your ${pot.name} Pot is still locked.`);
+    }
     const mapped = outcomeToHttp(outcome);
     if (mapped) {
       const status = mapped.code === "INSUFFICIENT" ? 400 : mapped.code === "LOCKED" ? 423 : 503;
@@ -948,18 +1031,9 @@ export function buildApp(): FastifyInstance {
       .orderBy(desc(savingsRules.createdAt));
     const names = await potNameMap(db, userId);
     return {
-      rules: rows.map((row) => ({
-        id: row.id,
-        type: row.type,
-        percentageBps: row.percentageBps,
-        destinationPotId: row.destinationPotId,
-        destinationName: names.get(row.destinationPotId) ?? "Unknown pot",
-        active: row.active,
-        description:
-          row.type === "PERCENTAGE" && row.percentageBps !== null
-            ? describePercentageRule(row.percentageBps, names.get(row.destinationPotId) ?? "Unknown pot")
-            : "Fixed savings rule",
-      })),
+      rules: rows.map((row) =>
+        serializeRule(row, names.get(row.destinationPotId) ?? "Unknown pot"),
+      ),
     };
   });
 
@@ -967,6 +1041,57 @@ export function buildApp(): FastifyInstance {
     const userId = userIdFrom(request);
     if (!userId) {
       return sendError(reply, 401, "UNAUTHORIZED", "Sign in to continue.");
+    }
+    if ((request.body as { kind?: unknown } | null)?.kind === "PAYDAY") {
+      // Payday rules are an off-chain schedule (the contract only knows the
+      // percentage rule), so nothing is submitted to Stellar here.
+      const payday = createPaydayRuleBody.safeParse(request.body);
+      if (!payday.success) {
+        return sendError(reply, 400, "VALIDATION", "Choose an amount, a day from 1 to 28 and a pot.");
+      }
+      let amountMinor: bigint;
+      try {
+        amountMinor = parseKesToMinorUnits(payday.data.amount);
+      } catch (error) {
+        return sendError(reply, 400, "VALIDATION", messageOf(error, "Invalid amount."));
+      }
+      const db = getDatabase();
+      const destRows = await db
+        .select()
+        .from(pots)
+        .where(and(eq(pots.id, payday.data.destinationPotId), eq(pots.userId, userId)))
+        .limit(1);
+      const dest = destRows[0];
+      if (!dest || dest.status !== "ACTIVE") {
+        return sendError(reply, 400, "VALIDATION", "Choose one of your active pots as the destination.");
+      }
+      const now = new Date();
+      const rule = await db.transaction(async (tx) => {
+        const inserted = await tx
+          .insert(savingsRules)
+          .values({
+            userId,
+            type: "FIXED",
+            destinationPotId: dest.id,
+            fixedAmountMinor: amountMinor,
+            dayOfMonth: payday.data.dayOfMonth,
+            lastRunMonth: paydayStartMarker(payday.data.dayOfMonth, null, now),
+          })
+          .returning();
+        await tx.insert(activities).values({
+          userId,
+          potId: dest.id,
+          type: "RULE_CREATED",
+          amountMinor: null,
+          status: "COMPLETED",
+          occurredAt: now,
+        });
+        return inserted[0];
+      });
+      if (!rule) {
+        return sendError(reply, 503, "UNAVAILABLE", "Could not create the rule. Try again.");
+      }
+      return reply.status(201).send({ rule: serializeRule(rule, dest.name) });
     }
     const parsed = createRuleBody.safeParse(request.body);
     if (!parsed.success) {
@@ -991,7 +1116,7 @@ export function buildApp(): FastifyInstance {
     const existing = await db
       .select()
       .from(savingsRules)
-      .where(and(eq(savingsRules.userId, userId), eq(savingsRules.active, true)))
+      .where(and(eq(savingsRules.userId, userId), eq(savingsRules.active, true), eq(savingsRules.type, "PERCENTAGE")))
       .limit(1);
     if (existing[0]) {
       return sendError(reply, 409, "CONFLICT", "You already have an active rule. Turn it off before creating a new one.");
@@ -1026,7 +1151,13 @@ export function buildApp(): FastifyInstance {
         const created = await inner
           .select({ id: savingsRules.id })
           .from(savingsRules)
-          .where(and(eq(savingsRules.userId, userId), eq(savingsRules.destinationPotId, dest.id)))
+          .where(
+            and(
+              eq(savingsRules.userId, userId),
+              eq(savingsRules.destinationPotId, dest.id),
+              eq(savingsRules.type, "PERCENTAGE"),
+            ),
+          )
           .orderBy(desc(savingsRules.createdAt))
           .limit(1);
         ruleId = created[0]?.id ?? "";
@@ -1035,7 +1166,10 @@ export function buildApp(): FastifyInstance {
         rule: {
           id: ruleId,
           type: "PERCENTAGE",
+          kind: "PERCENTAGE",
           percentageBps: bps,
+          amountMinor: null,
+          dayOfMonth: null,
           destinationPotId: dest.id,
           destinationName: dest.name,
           active: true,
@@ -1073,11 +1207,40 @@ export function buildApp(): FastifyInstance {
     if (!rule) {
       return sendError(reply, 404, "NOT_FOUND", "That rule was not found.");
     }
+    if (rule.type === "FIXED" && rule.dayOfMonth !== null) {
+      // Payday rules live off-chain: toggle in the database only.
+      const now = new Date();
+      const { active } = parsed.data;
+      const dayOfMonth = rule.dayOfMonth;
+      if (active !== rule.active) {
+        await db.transaction(async (tx) => {
+          await tx
+            .update(savingsRules)
+            .set({
+              active,
+              lastRunMonth: active
+                ? paydayStartMarker(dayOfMonth, rule.lastRunMonth, now)
+                : rule.lastRunMonth,
+              updatedAt: now,
+            })
+            .where(eq(savingsRules.id, rule.id));
+          await tx.insert(activities).values({
+            userId,
+            potId: rule.destinationPotId,
+            type: active ? "RULE_CREATED" : "RULE_DISABLED",
+            amountMinor: null,
+            status: "COMPLETED",
+            occurredAt: now,
+          });
+        });
+      }
+      return { rule: { id: rule.id, active } };
+    }
     if (parsed.data.active) {
       const other = await db
         .select()
         .from(savingsRules)
-        .where(and(eq(savingsRules.userId, userId), eq(savingsRules.active, true)))
+        .where(and(eq(savingsRules.userId, userId), eq(savingsRules.active, true), eq(savingsRules.type, "PERCENTAGE")))
         .limit(1);
       const active = other[0];
       if (active && active.id !== rule.id) {
@@ -1179,7 +1342,8 @@ export function buildApp(): FastifyInstance {
       return sendError(reply, 404, "NOT_FOUND", "That activity was not found.");
     }
     const names = await potNameMap(db, userId);
-    const hash = await activityTransactionHash(db, activity.blockchainTransactionId);
+    const tx = await activityTransaction(db, activity.blockchainTransactionId);
+    const hash = tx?.hash ?? null;
     const hashes = new Map<string, string>();
     if (activity.blockchainTransactionId && hash) {
       hashes.set(activity.blockchainTransactionId, hash);
@@ -1189,6 +1353,7 @@ export function buildApp(): FastifyInstance {
       stellar: {
         network: "TESTNET",
         transactionHash: hash,
+        contractId: tx?.contractId ?? null,
         verification: hash ? "confirmed" : "pending",
         note: hash
           ? "Confirmed on Stellar Testnet. Verify independently with the transaction hash."
@@ -1211,21 +1376,35 @@ export function buildApp(): FastifyInstance {
     const serialized = potRows.map((row) => serializePot(row, now));
     const total = serialized.reduce((sum, pot) => sum + BigInt(pot.balanceMinor), 0n);
 
-    const monthRows = await db
-      .select({ amountMinor: activities.amountMinor })
+    // "Saving" = completed money arriving in a pot: manual deposits, payday
+    // deposits and Autopilot allocations. All three count towards the streak
+    // and month-to-date; the last two are what Autopilot saved by itself.
+    const savedRows = await db
+      .select({
+        type: activities.type,
+        amountMinor: activities.amountMinor,
+        occurredAt: activities.occurredAt,
+      })
       .from(activities)
       .where(
         and(
           eq(activities.userId, userId),
           eq(activities.status, "COMPLETED"),
-          gte(activities.occurredAt, nairobiMonthStart(now)),
-          inArray(activities.type, ["DEPOSIT", "AUTO_ALLOCATION"]),
+          inArray(activities.type, ["DEPOSIT", "PAYDAY_DEPOSIT", "AUTO_ALLOCATION"]),
         ),
       );
-    const monthToDate = monthRows.reduce(
-      (sum, row) => sum + (row.amountMinor === null ? 0n : BigInt(row.amountMinor)),
-      0n,
-    );
+    const monthStart = nairobiMonthStart(now);
+    let monthToDate = 0n;
+    let autoSavedThisMonth = 0n;
+    for (const row of savedRows) {
+      if (row.amountMinor === null || new Date(row.occurredAt) < monthStart) {
+        continue;
+      }
+      monthToDate += BigInt(row.amountMinor);
+      if (row.type !== "DEPOSIT") {
+        autoSavedThisMonth += BigInt(row.amountMinor);
+      }
+    }
 
     const targets = serialized.filter(
       (pot) => pot.type === "TARGET" && pot.targetAmountMinor !== null,
@@ -1243,6 +1422,11 @@ export function buildApp(): FastifyInstance {
     return {
       totalBalanceMinor: total.toString(),
       monthToDateMinor: monthToDate.toString(),
+      autoSavedThisMonthMinor: autoSavedThisMonth.toString(),
+      streakWeeks: streakWeeks(
+        savedRows.map((row) => new Date(row.occurredAt)),
+        now,
+      ),
       activePots: serialized.length,
       goalsReached,
       activeRules: ruleRows.length,

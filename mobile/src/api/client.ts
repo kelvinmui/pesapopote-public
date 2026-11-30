@@ -6,7 +6,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
  * minor units; no floating-point arithmetic happens on device either.
  */
 
-const HOST = Platform.OS === 'android' ? '10.0.2.2' : 'localhost';
+// A physical iPhone can't reach the Mac via localhost; use the Mac's Bonjour name.
+const HOST = Platform.OS === 'android' ? '10.0.2.2' : 'RayMacBook.local';
 const PORT = 3001;
 export const API_BASE_URL = `http://${HOST}:${PORT}`;
 
@@ -34,7 +35,11 @@ export type Pot = {
 export type SavingsRule = {
   id: string;
   type: string;
+  /** PERCENTAGE splits every deposit; PAYDAY moves a fixed amount on a day each month. */
+  kind: 'PERCENTAGE' | 'PAYDAY';
   percentageBps: number | null;
+  amountMinor: string | null;
+  dayOfMonth: number | null;
   destinationPotId: string;
   destinationName: string;
   active: boolean;
@@ -72,6 +77,10 @@ export type Insights = {
   activePots: number;
   goalsReached: number;
   activeRules: number;
+  /** Consecutive ISO weeks, ending this week or last, with at least one deposit. */
+  streakWeeks: number;
+  /** Total moved by Autopilot rules in the current Nairobi calendar month. */
+  autoSavedThisMonthMinor: string;
   closestGoal: {
     potId: string;
     name: string;
@@ -86,6 +95,7 @@ export type ActivityDetail = {
   stellar: {
     network: string;
     transactionHash: string | null;
+    contractId: string | null;
     verification: string;
     note: string;
   };
@@ -211,6 +221,11 @@ export const api = {
     request<{rule: SavingsRule}>('/v1/rules', token, {
       method: 'POST',
       body: {percentageBps, destinationPotId},
+    }),
+  createPaydayRule: (token: string, amount: string, dayOfMonth: number, destinationPotId: string) =>
+    request<{rule: SavingsRule}>('/v1/rules', token, {
+      method: 'POST',
+      body: {kind: 'PAYDAY', amount, dayOfMonth, destinationPotId},
     }),
   toggleRule: (token: string, id: string, active: boolean) =>
     request<{rule: {id: string; active: boolean}}>(`/v1/rules/${id}`, token, {
