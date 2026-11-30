@@ -16,6 +16,16 @@ The Instawards MVP is built and running on Stellar Testnet. The Pot Engine contr
 
 How the pieces fit together, and where each rule is enforced: [`docs/architecture.md`](docs/architecture.md) §0.
 
+## About this repository
+
+This is the public copy of a private repository. Ten font files were removed from its history because their licence does not allow sharing them in a repository, and commit email addresses were replaced with GitHub no-reply addresses. That changed the commit hashes; commit dates, messages and every other file are unchanged, apart from this note and the font step under Mobile app.
+
+| Commit | Private repository | This copy |
+|---|---|---|
+| Initial commit, 30 September 2026 | `f5e6c37` | `9f78bec` |
+| Redesign, payday rules and evidence, 30 November 2026 | `eb347f0` | `d65abb3` |
+| Merge, 30 November 2026 | `9e123c6` | `7b389f3` |
+
 ## Evidence
 
 Everything below can be checked independently on [Stellar Expert (Testnet)](https://stellar.expert/explorer/testnet).
@@ -170,6 +180,8 @@ Requirements:
 - Node.js 22 or newer
 - Xcode with an iOS Simulator (CocoaPods dependencies already installed)
 - the API running (`pnpm api:start`)
+
+Fonts: the app's Xcode project also expects `PilcrowRounded-Bold.ttf`, `PilcrowRounded-Semibold.ttf` and `BespokeStencil-Extrabold.ttf`, which are not in this copy. Download them from [Fontshare](https://www.fontshare.com) into `mobile/assets/fonts` before building (and into `mobile/android/app/src/main/assets/fonts` for Android).
 
 ```bash
 cd mobile
